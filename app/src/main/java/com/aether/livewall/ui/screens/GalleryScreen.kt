@@ -79,6 +79,8 @@ fun GalleryScreen(
     targetFps: Int,
     shaderScale: Float,
     ripplesEnabled: Boolean,
+    showGrid: Boolean,
+    onShowGridChange: (Boolean) -> Unit,
     onSelect: (WallpaperConfig) -> Unit,
     onOpenEditor: (WallpaperConfig) -> Unit,
     onQuickApply: (WallpaperConfig) -> Unit,
@@ -90,7 +92,6 @@ fun GalleryScreen(
     val builtIns = wallpapers.filter { it.builtIn }
     val customs = wallpapers.filterNot { it.builtIn }
     val allItems = builtIns + customs
-    var showGrid by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         // Full-bleed live animated wallpaper behind everything. Tap anywhere to send a ripple!
@@ -352,7 +353,7 @@ fun GalleryScreen(
                             .clip(RoundedCornerShape(99.dp))
                             .background(AetherColors.Cyan.copy(alpha = 0.14f))
                             .border(1.dp, AetherColors.Cyan.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
-                            .clickable { showGrid = true }
+                            .clickable { onShowGridChange(true) }
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     )
                 }
@@ -430,7 +431,7 @@ fun GalleryScreen(
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(Color.White.copy(alpha = 0.10f))
                                 .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(99.dp))
-                                .clickable { showGrid = false }
+                                .clickable { onShowGridChange(false) }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text(
@@ -457,7 +458,7 @@ fun GalleryScreen(
                                 isLock = isLiveWallpaperActive && item.id == activeLockId,
                                 onClick = {
                                     onSelect(item)
-                                    showGrid = false
+                                    onShowGridChange(false)
                                 }
                             )
                         }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,8 +129,25 @@ private fun AetherApp(
         )
     }
     var activeTab by remember { mutableStateOf(MainTab.GALLERY) }
+    var showAllGrid by remember { mutableStateOf(false) }
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
     var pendingApply by remember { mutableStateOf<PendingApply?>(null) }
+
+    // Pop forward-navigated overlays and tabs in reverse order before letting Android exit.
+    BackHandler(
+        enabled = pendingApply != null || editorSession != null ||
+            (activeTab == MainTab.GALLERY && showAllGrid) || activeTab != MainTab.GALLERY
+    ) {
+        when {
+            pendingApply != null -> pendingApply = null
+            editorSession != null -> {
+                editorSession = null
+                refreshList()
+            }
+            activeTab == MainTab.GALLERY && showAllGrid -> showAllGrid = false
+            activeTab != MainTab.GALLERY -> activeTab = MainTab.GALLERY
+        }
+    }
 
     var isLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherActiveWallpaper(context)) }
     var isLockLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherLockActive(context)) }
@@ -234,6 +252,8 @@ private fun AetherApp(
                     targetFps = prefs.frameRateMode.targetFps,
                     shaderScale = prefs.shaderQuality.scale,
                     ripplesEnabled = prefs.globalTouchRipples,
+                    showGrid = showAllGrid,
+                    onShowGridChange = { showAllGrid = it },
                     onSelect = { selectedId = it.id },
                     onOpenEditor = { editorSession = EditorSession(it, isNewRemix = false) },
                     onQuickApply = { pendingApply = PendingApply(it, closeEditorAfter = false) },
