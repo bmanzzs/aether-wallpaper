@@ -152,6 +152,33 @@ enum class ShaderKind(
         isComplexShowcase = true,
         tierLabel = "SIGNATURE EDITION",
         defaultPaletteId = "kepler"
+    ),
+    PAPER_BELLOWS(
+        id = "paper_bellows",
+        defaultTitle = "Paper Bellows",
+        shortLabel = "Bellows",
+        subtitle = "Miura-folded paper, raking lamplight & breathing pleats",
+        isComplexShowcase = true,
+        tierLabel = "KINETIC ATELIER",
+        defaultPaletteId = "washi"
+    ),
+    SILK_SPINDLE(
+        id = "silk_spindle",
+        defaultTitle = "Silk Spindle",
+        shortLabel = "Spindle",
+        subtitle = "Straight silk threads, turning brass hoops & a woven hourglass",
+        isComplexShowcase = true,
+        tierLabel = "KINETIC ATELIER",
+        defaultPaletteId = "loom"
+    ),
+    BRASS_CHOIR(
+        id = "brass_choir",
+        defaultTitle = "Brass Choir",
+        shortLabel = "Choir",
+        subtitle = "Suspended brass beads, hairline wires & slow choreographed waves",
+        isComplexShowcase = true,
+        tierLabel = "KINETIC ATELIER",
+        defaultPaletteId = "brass"
     );
 
     companion object {
@@ -362,6 +389,30 @@ data class PalettePreset(
                 primaryHex = 0xFF2E9EFFL,
                 secondaryHex = 0xFF36F0B4L,
                 accentHex = 0xFFFFC466L
+            ),
+            PalettePreset(
+                id = "washi",
+                name = "Washi",
+                backgroundHex = 0xFF0C0A0AL,
+                primaryHex = 0xFFFFB86BL,
+                secondaryHex = 0xFF5B7CFFL,
+                accentHex = 0xFFFFF4E4L
+            ),
+            PalettePreset(
+                id = "loom",
+                name = "Loom",
+                backgroundHex = 0xFF05050BL,
+                primaryHex = 0xFFFF5A4AL,
+                secondaryHex = 0xFF4A63FFL,
+                accentHex = 0xFFFFD98CL
+            ),
+            PalettePreset(
+                id = "brass",
+                name = "Brass",
+                backgroundHex = 0xFF06090AL,
+                primaryHex = 0xFFD9A24AL,
+                secondaryHex = 0xFF1C6B63L,
+                accentHex = 0xFFFFE6B8L
             )
         )
 
@@ -439,6 +490,9 @@ object BuiltInWallpapers {
     const val CARINA_ID = "builtin_carina_cliffs"
     const val SOVEREIGN_ID = "builtin_sovereign_rift"
     const val KEPLER_ID = "builtin_kepler_dawn"
+    const val PAPER_BELLOWS_ID = "builtin_paper_bellows"
+    const val SILK_SPINDLE_ID = "builtin_silk_spindle"
+    const val BRASS_CHOIR_ID = "builtin_brass_choir"
 
     private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
         id = "builtin_${shader.id}",
@@ -619,6 +673,51 @@ object BuiltInWallpapers {
             intensity = 1.06f,
             dim = 0.04f,
             vignette = 0.22f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = PAPER_BELLOWS_ID,
+            title = "Paper Bellows",
+            subtitle = "Miura-folded paper, raking lamplight & breathing pleats",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.PAPER_BELLOWS,
+            paletteId = "washi",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = SILK_SPINDLE_ID,
+            title = "Silk Spindle",
+            subtitle = "Straight silk threads, turning brass hoops & a woven hourglass",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.SILK_SPINDLE,
+            paletteId = "loom",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.22f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = BRASS_CHOIR_ID,
+            title = "Brass Choir",
+            subtitle = "Suspended brass beads, hairline wires & slow choreographed waves",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.BRASS_CHOIR,
+            paletteId = "brass",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
             parallax = 0.85f,
             touchRipples = true
         )

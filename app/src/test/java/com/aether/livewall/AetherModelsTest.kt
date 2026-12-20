@@ -19,10 +19,10 @@ class AetherModelsTest {
 
     @Test
     fun builtInCollectionCoversAllEnginesAndResolvesSavedIds() {
-        assertEquals(16, BuiltInWallpapers.ALL.size)
+        assertEquals(19, BuiltInWallpapers.ALL.size)
         val complex = BuiltInWallpapers.ALL.count { it.shaderKind.isComplexShowcase }
         val simple = BuiltInWallpapers.ALL.count { !it.shaderKind.isComplexShowcase }
-        assertEquals(14, complex)
+        assertEquals(17, complex)
         assertEquals(2, simple)
         assertEquals(
             BuiltInWallpapers.ALL.size,
@@ -32,6 +32,9 @@ class AetherModelsTest {
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.CARINA_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.SOVEREIGN_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.KEPLER_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.PAPER_BELLOWS_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.SILK_SPINDLE_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.BRASS_CHOIR_ID })
         for (preset in BuiltInWallpapers.ALL) {
             assertTrue(preset.builtIn)
             assertEquals(WallpaperKind.SHADER, preset.kind)
@@ -43,8 +46,34 @@ class AetherModelsTest {
     }
 
     @Test
+    fun savedSceneAndPaletteIdsStayStableAsCollectionsGrow() {
+        // Saved wallpapers, overrides and thumbnails refer to these ids: new scenes append only.
+        val sceneIds = listOf(
+            "aether_sanctuary", "gargantua", "astral_medusa", "shattered_prism", "neon_rain",
+            "gilded_kintsugi", "silk_aurora", "liquid_obsidian", "mirror_pines", "glasswing",
+            "ember_lotus", "koi_current", "glowcap_grove", "carina_cliffs", "sovereign_rift",
+            "kepler_dawn", "paper_bellows", "silk_spindle", "brass_choir"
+        )
+        assertEquals(sceneIds, ShaderKind.entries.map { it.id })
+        assertEquals(sceneIds.map { "builtin_$it" }, BuiltInWallpapers.ALL.map { it.id })
+        val paletteIds = listOf(
+            "celestial", "event_horizon", "abyssal", "diamond", "neon_noir", "kintsugi", "aurora",
+            "titanium", "eclipse", "velvet", "alpine", "morpho", "peony", "lagoon", "foxfire",
+            "carina", "citadel", "kepler", "washi", "loom", "brass"
+        )
+        assertEquals(paletteIds, PalettePreset.ALL.map { it.id })
+        val atelier = listOf(ShaderKind.PAPER_BELLOWS, ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR)
+        atelier.forEach { kind ->
+            assertTrue(kind.isComplexShowcase)
+            assertEquals("KINETIC ATELIER", kind.tierLabel)
+            assertEquals(kind, ShaderKind.fromId(kind.id))
+        }
+        assertEquals(3, atelier.map { it.defaultPaletteId }.toSet().size)
+    }
+
+    @Test
     fun allPalettesHaveNormalizedRgbAndUniqueIds() {
-        assertEquals(18, PalettePreset.ALL.size)
+        assertEquals(21, PalettePreset.ALL.size)
         assertEquals(PalettePreset.ALL.size, PalettePreset.ALL.map { it.id }.toSet().size)
         PalettePreset.ALL.forEach { palette ->
             listOf(
