@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -69,6 +70,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.aether.livewall.model.PalettePreset
 import com.aether.livewall.model.WallpaperConfig
+import com.aether.livewall.model.WallpaperKind
 import com.aether.livewall.render.EglRenderThread
 import com.aether.livewall.render.ThumbnailRenderer
 import com.aether.livewall.ui.theme.AetherColors
@@ -294,6 +296,8 @@ fun WallpaperThumbImage(
             Image(
                 bitmap = current.asImageBitmap(),
                 contentDescription = config.title,
+                // Built-in scenes frame their subjects high. Keep them in view in short cards.
+                alignment = if (config.kind == WallpaperKind.SHADER) BiasAlignment(0f, -0.32f) else Alignment.Center,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )

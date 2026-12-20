@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,13 +47,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aether.livewall.R
 import com.aether.livewall.model.PalettePreset
 import com.aether.livewall.model.ShaderKind
 import com.aether.livewall.model.WallpaperConfig
@@ -64,6 +75,28 @@ import com.aether.livewall.ui.components.LiveWallpaperSurface
 import com.aether.livewall.ui.components.StatusBadge
 import com.aether.livewall.ui.components.WallpaperThumbImage
 import com.aether.livewall.ui.theme.AetherColors
+
+private val DeckColor = Color(0xED070A13)
+private val CaptionColor = Color(0xFFCBD2E3)
+
+// Start the fade above the measured caption, even for a wrapped name or large system font.
+// This stays independent of the live image, so a bright frame never washes out the text.
+private fun Modifier.captionShade(fade: Dp) = drawWithCache {
+    val rise = fade.toPx()
+    val height = size.height + rise
+    val start = rise / height
+    val shade = Brush.verticalGradient(
+        0f to Color.Transparent,
+        start * 0.4f to Color(0x28050710),
+        start to Color(0xBA050811),
+        1f to DeckColor,
+        startY = -rise,
+        endY = size.height
+    )
+    onDrawBehind {
+        drawRect(shade, topLeft = Offset(0f, -rise), size = Size(size.width, height))
+    }
+}
 
 @Composable
 fun GalleryScreen(
@@ -90,6 +123,7 @@ fun GalleryScreen(
     val builtIns = wallpapers.filter { it.builtIn }
     val customs = wallpapers.filterNot { it.builtIn }
     val allItems = builtIns + customs
+    val compact = LocalConfiguration.current.screenHeightDp < 760
 
     Box(modifier = modifier.fillMaxSize()) {
         // Pause/remove the gallery surface while the full-screen editor is open so two shaders never run at once.
@@ -103,30 +137,16 @@ fun GalleryScreen(
             )
         }
 
-        // Subtle scrims keep top header and bottom card deck crisp and readable
+        // Keep status and header icons legible on bright photos too.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(148.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xA605060C), Color.Transparent)
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(520.dp)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color(0x9605060C),
-                            Color(0xE605060C),
-                            Color(0xF705060C)
-                        )
+                        0f to Color(0xDB05060C),
+                        0.4f to Color(0xA605060C),
+                        1f to Color.Transparent
                     )
                 )
         )
@@ -135,8 +155,6 @@ fun GalleryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(bottom = 98.dp)
         ) {
             // Minimal flagship header
             Row(
@@ -150,15 +168,10 @@ fun GalleryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(AetherColors.Cyan, AetherColors.Violet, AetherColors.Champagne)
-                                )
-                            )
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp).scale(1.7f)
                     )
                     Text(
                         text = "Aether",
@@ -181,7 +194,7 @@ fun GalleryScreen(
                 }
             }
 
-            // Quiet hint over open canvas so user discovers tap-to-ripple immediately
+            // Leave the open canvas interactive. The shade stays fixed while captions crossfade.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -190,6 +203,7 @@ fun GalleryScreen(
             ) {
                 AnimatedContent(
                     targetState = selected,
+                    modifier = Modifier.fillMaxWidth().captionShade(if (compact) 52.dp else 84.dp),
                     transitionSpec = {
                         (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
                             slideInVertically { it / 6 })
@@ -222,7 +236,22 @@ fun GalleryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            StatusBadge(text = badgeText, toneColor = badgeColor)
+                            Box(
+                                Modifier
+                                    .size(width = 20.dp, height = 3.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor)
+                            )
+                            Text(
+                                text = badgeText,
+                                color = badgeColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.35.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
                             if (isLiveWallpaperActive) {
                                 val onHome = item.id == activeHomeId
                                 val onLock = item.id == activeLockId
@@ -234,26 +263,29 @@ fun GalleryScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(7.dp))
 
                         Text(
                             text = item.title,
-                            color = AetherColors.TextPrimary,
-                            fontSize = 31.sp,
-                            lineHeight = 35.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.6).sp
+                            color = Color.White,
+                            fontSize = if (compact) 27.sp else 32.sp,
+                            lineHeight = if (compact) 31.sp else 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.8).sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = item.subtitle.ifEmpty { "Tap anywhere on the canvas to ripple" },
-                            color = AetherColors.TextSecondary,
-                            fontSize = 14.sp,
+                            color = CaptionColor,
+                            fontSize = if (compact) 13.sp else 14.sp,
+                            lineHeight = if (compact) 17.sp else 19.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -326,10 +358,15 @@ fun GalleryScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
             // Showcase & custom wallpaper strip
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(DeckColor, AetherColors.Obsidian)))
+                    .navigationBarsPadding()
+                    .padding(top = if (compact) 0.dp else 6.dp, bottom = if (compact) 86.dp else 98.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,25 +374,37 @@ fun GalleryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (customs.isEmpty()) "Collection · ${allItems.size}" else "Collection & Yours · ${allItems.size}",
-                        color = AetherColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp
-                    )
-                    Text(
-                        text = "Browse all",
-                        color = AetherColors.Cyan,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Collection",
+                            color = AetherColors.TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = allItems.size.toString(),
+                            color = CaptionColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .background(Color.White.copy(alpha = 0.09f), CircleShape)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(AetherColors.Cyan.copy(alpha = 0.14f))
-                            .border(1.dp, AetherColors.Cyan.copy(alpha = 0.35f), RoundedCornerShape(99.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable { onShowGridChange(true) }
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
+                            .padding(vertical = 9.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Browse all", color = AetherColors.Cyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        AetherIcon(AetherIconKind.ARROW_RIGHT, AetherColors.Cyan, 15.dp)
+                    }
                 }
 
                 val listState = rememberLazyListState()
@@ -368,6 +417,7 @@ fun GalleryScreen(
 
                 LazyRow(
                     state = listState,
+                    modifier = Modifier.height(if (compact) 104.dp else 168.dp),
                     contentPadding = PaddingValues(horizontal = 22.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -388,7 +438,7 @@ fun GalleryScreen(
             }
         }
 
-        // Scrollable 2-column full collection sheet so browsing 8+ designs is effortless
+        // Full collection
         AnimatedVisibility(
             visible = showGrid,
             enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
@@ -400,7 +450,7 @@ fun GalleryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFA05060C))
+                    .background(AetherColors.Obsidian)
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
@@ -445,7 +495,7 @@ fun GalleryScreen(
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 108.dp),
+                        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 22.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
@@ -483,6 +533,7 @@ private fun WallpaperGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(0.68f)
+            .semantics { this.selected = selected }
             .clip(shape)
             .border(
                 BorderStroke(
@@ -500,15 +551,6 @@ private fun WallpaperGridCard(
             .clickable(onClick = onClick)
     ) {
         WallpaperThumbImage(config = item, modifier = Modifier.fillMaxSize())
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Transparent, Color(0xE005060C))
-                    )
-                )
-        )
         if (isHome || isLock) {
             Box(
                 modifier = Modifier
@@ -544,6 +586,8 @@ private fun WallpaperGridCard(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .captionShade(44.dp)
                 .padding(12.dp)
         ) {
             Text(
@@ -557,7 +601,7 @@ private fun WallpaperGridCard(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = item.subtitle,
-                color = AetherColors.TextSecondary,
+                color = CaptionColor,
                 fontSize = 10.sp,
                 lineHeight = 13.sp,
                 maxLines = 2,
@@ -596,7 +640,8 @@ private fun WallpaperCarouselCard(
     Box(
         modifier = Modifier
             .width(114.dp)
-            .aspectRatio(0.68f)
+            .fillMaxHeight()
+            .semantics { this.selected = selected }
             .scale(scale)
             .clip(shape)
             .border(
@@ -615,16 +660,6 @@ private fun WallpaperCarouselCard(
             .clickable(onClick = onClick)
     ) {
         WallpaperThumbImage(config = item, modifier = Modifier.fillMaxSize())
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Transparent, Color(0xD905060C))
-                    )
-                )
-        )
 
         // Subtle assignment indicator top-right (Mint = Both, Cyan = Home, Violet = Lock)
         if (isHome || isLock) {
@@ -676,6 +711,8 @@ private fun WallpaperCarouselCard(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .captionShade(28.dp)
                 .padding(10.dp)
         ) {
             Text(
@@ -718,7 +755,7 @@ private fun AddWallpaperCard(onClick: () -> Unit) {
         cornerRadius = 22.dp,
         modifier = Modifier
             .width(96.dp)
-            .aspectRatio(0.57f)
+            .fillMaxHeight()
             .clickable(onClick = onClick)
     ) {
         Column(
