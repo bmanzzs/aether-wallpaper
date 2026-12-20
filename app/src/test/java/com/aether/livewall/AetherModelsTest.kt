@@ -1,0 +1,90 @@
+package com.aether.livewall
+
+import com.aether.livewall.model.AppPreferences
+import com.aether.livewall.model.ApplyTarget
+import com.aether.livewall.model.BuiltInWallpapers
+import com.aether.livewall.model.FrameRateMode
+import com.aether.livewall.model.PalettePreset
+import com.aether.livewall.model.ScaleMode
+import com.aether.livewall.model.ShaderKind
+import com.aether.livewall.model.ShaderQuality
+import com.aether.livewall.model.WallpaperKind
+import com.aether.livewall.update.Updater
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AetherModelsTest {
+
+    @Test
+    fun builtInCollectionHasSixFlagshipAndTwoSimple() {
+        assertEquals(8, BuiltInWallpapers.ALL.size)
+        val complex = BuiltInWallpapers.ALL.count { it.shaderKind.isComplexShowcase }
+        val simple = BuiltInWallpapers.ALL.count { !it.shaderKind.isComplexShowcase }
+        assertEquals(6, complex)
+        assertEquals(2, simple)
+        assertEquals(
+            BuiltInWallpapers.ALL.size,
+            BuiltInWallpapers.ALL.map { it.id }.toSet().size
+        )
+        assertEquals(ShaderKind.entries.size, BuiltInWallpapers.ALL.map { it.shaderKind }.toSet().size)
+    }
+
+    @Test
+    fun allPalettesHaveNormalizedRgbAndUniqueIds() {
+        assertTrue(PalettePreset.ALL.size >= 10)
+        assertEquals(PalettePreset.ALL.size, PalettePreset.ALL.map { it.id }.toSet().size)
+        PalettePreset.ALL.forEach { palette ->
+            listOf(
+                palette.bgRgb(),
+                palette.primaryRgb(),
+                palette.secondaryRgb(),
+                palette.accentRgb()
+            ).forEach { rgb ->
+                assertEquals(3, rgb.size)
+                rgb.forEach { channel ->
+                    assertTrue("channel out of 0..1: $channel", channel in 0f..1f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun enumFallbacksHandleUnknownIds() {
+        assertEquals(ShaderKind.AETHER_SANCTUARY, ShaderKind.fromId("missing"))
+        assertEquals(WallpaperKind.SHADER, WallpaperKind.fromId("unknown"))
+        assertEquals(ScaleMode.FILL, ScaleMode.fromId("bad"))
+        assertEquals(FrameRateMode.BALANCED, FrameRateMode.fromId("999"))
+        assertEquals(PalettePreset.ALL.first(), PalettePreset.byId("nope"))
+    }
+
+    @Test
+    fun updaterVersionComparisonWorks() {
+        assertTrue(Updater.newer("1.0.1", "1.0.0"))
+        assertTrue(Updater.newer("1.10", "1.9"))
+        assertTrue(Updater.newer("2.0", "1.9.9"))
+        assertFalse(Updater.newer("1.0.0", "1.0.0"))
+        assertFalse(Updater.newer("1.0.0", "1.0.1"))
+        assertFalse(Updater.newer("0.99", "1.0"))
+    }
+
+    @Test
+    fun lockWallpaperDefaultsToHomeWhenUnset() {
+        val matched = AppPreferences(activeWallpaperId = BuiltInWallpapers.SANCTUARY_ID, lockWallpaperId = null)
+        assertEquals(BuiltInWallpapers.SANCTUARY_ID, matched.effectiveLockWallpaperId)
+        val split = AppPreferences(
+            activeWallpaperId = BuiltInWallpapers.SANCTUARY_ID,
+            lockWallpaperId = BuiltInWallpapers.GARGANTUA_ID
+        )
+        assertEquals(BuiltInWallpapers.GARGANTUA_ID, split.effectiveLockWallpaperId)
+        assertEquals(3, ApplyTarget.entries.size)
+        assertEquals(ShaderQuality.SMART, ShaderQuality.fromId("unknown"))
+        assertTrue(ShaderQuality.ECO.scale < ShaderQuality.SMART.scale)
+        assertTrue(ShaderQuality.SMART.scale < ShaderQuality.NATIVE.scale)
+        val base = BuiltInWallpapers.ALL.first()
+        assertEquals(0f, base.posX, 1e-5f)
+        assertEquals(0f, base.posY, 1e-5f)
+        assertEquals(1f, base.zoom, 1e-5f)
+    }
+}

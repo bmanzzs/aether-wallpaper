@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP only to the user's own server (local network or VPN name). Everything else requires HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.0.2.10</domain>
+        <domain includeSubdomains="false">server.example.net</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aether</string>
+    <string name="wallpaper_label">Aether Live Wallpaper</string>
+    <string name="wallpaper_description">Ad-free, hardware-accelerated live shaders and looping video wallpapers crafted for AMOLED displays.</string>
+</resources>

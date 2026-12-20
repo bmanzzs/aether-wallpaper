@@ -1,0 +1,423 @@
+package com.aether.livewall
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.aether.livewall.data.SystemSettingsHelper
+import com.aether.livewall.data.WallpaperRepository
+import com.aether.livewall.model.ApplyTarget
+import com.aether.livewall.model.BuiltInWallpapers
+import com.aether.livewall.model.WallpaperConfig
+import com.aether.livewall.ui.components.ApplyTargetSheet
+import com.aether.livewall.ui.components.FloatingBottomBar
+import com.aether.livewall.ui.components.MainTab
+import com.aether.livewall.ui.components.UpdateBanner
+import com.aether.livewall.ui.screens.CreateScreen
+import com.aether.livewall.ui.screens.GalleryScreen
+import com.aether.livewall.ui.screens.PreviewEditorScreen
+import com.aether.livewall.ui.screens.SetupScreen
+import com.aether.livewall.ui.theme.AetherColors
+import com.aether.livewall.ui.theme.AetherTheme
+import com.aether.livewall.update.Updater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private var onMediaPicked: ((Uri) -> Unit)? = null
+    private var onPermissionResult: (() -> Unit)? = null
+
+    private val mediaPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onMediaPicked?.invoke(uri)
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        onPermissionResult?.invoke()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val repository = WallpaperRepository(this)
+
+        setContent {
+            AetherTheme {
+                AetherApp(
+                    repository = repository,
+                    onLaunchMediaPicker = { callback ->
+                        onMediaPicked = callback
+                        mediaPicker.launch(arrayOf("video/*", "image/*"))
+                    },
+                    onRequestPermission = { perm, done ->
+                        onPermissionResult = done
+                        permissionLauncher.launch(perm)
+                    }
+                )
+            }
+        }
+    }
+}
+
+private data class EditorSession(
+    val config: WallpaperConfig,
+    val isNewRemix: Boolean
+)
+
+private data class PendingApply(
+    val config: WallpaperConfig,
+    val closeEditorAfter: Boolean
+)
+
+@Composable
+private fun AetherApp(
+    repository: WallpaperRepository,
+    onLaunchMediaPicker: ((Uri) -> Unit) -> Unit,
+    onRequestPermission: (String, () -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var wallpapers by remember { mutableStateOf(repository.loadAllWallpapers()) }
+    var prefs by remember { mutableStateOf(repository.loadPreferences()) }
+    var selectedId by remember {
+        mutableStateOf(
+            prefs.activeWallpaperId.takeIf { id -> wallpapers.any { it.id == id } }
+                ?: BuiltInWallpapers.SANCTUARY_ID
+        )
+    }
+    var activeTab by remember { mutableStateOf(MainTab.GALLERY) }
+    var editorSession by remember { mutableStateOf<EditorSession?>(null) }
+    var pendingApply by remember { mutableStateOf<PendingApply?>(null) }
+
+    var isLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherActiveWallpaper(context)) }
+    var isLockLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherLockActive(context)) }
+    var isBatteryUnrestricted by remember { mutableStateOf(SystemSettingsHelper.isIgnoringBatteryOptimizations(context)) }
+    var isPowerSave by remember { mutableStateOf(SystemSettingsHelper.isPowerSaveModeOn(context)) }
+    var needsLocalNet by remember { mutableStateOf(!Updater.hasLocalNetPermission(context)) }
+    var needsNotifPerm by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    var isImporting by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+
+    fun refreshList() {
+        wallpapers = repository.loadAllWallpapers()
+        prefs = repository.loadPreferences()
+    }
+
+    fun refreshSystemStatus() {
+        isLiveActive = SystemSettingsHelper.isAetherActiveWallpaper(context)
+        isLockLiveActive = SystemSettingsHelper.isAetherLockActive(context)
+        isBatteryUnrestricted = SystemSettingsHelper.isIgnoringBatteryOptimizations(context)
+        isPowerSave = SystemSettingsHelper.isPowerSaveModeOn(context)
+        needsLocalNet = !Updater.hasLocalNetPermission(context)
+        needsNotifPerm = Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshSystemStatus()
+                refreshList()
+                Updater.onStart(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun applyWallpaper(config: WallpaperConfig, target: ApplyTarget) {
+        repository.upsertWallpaper(config)
+        when (target) {
+            ApplyTarget.BOTH -> repository.setBothWallpapers(config.id)
+            ApplyTarget.HOME -> repository.setHomeWallpaper(config.id)
+            ApplyTarget.LOCK -> repository.setLockWallpaper(config.id)
+        }
+        refreshList()
+        selectedId = config.id
+        val where = when (target) {
+            ApplyTarget.BOTH -> "Home & Lock"
+            ApplyTarget.HOME -> "Home screen"
+            ApplyTarget.LOCK -> "Lock screen"
+        }
+        val homeActive = SystemSettingsHelper.isAetherHomeActive(context)
+        val lockActive = SystemSettingsHelper.isAetherLockActive(context)
+        val needsPicker = !homeActive || (target != ApplyTarget.HOME && !lockActive)
+        if (!needsPicker) {
+            Toast.makeText(context, "${config.title} set on $where", Toast.LENGTH_SHORT).show()
+        } else {
+            val opened = SystemSettingsHelper.openLiveWallpaperPreview(context)
+            if (!opened) {
+                Toast.makeText(context, "Open Setup to enable Aether as your live wallpaper.", Toast.LENGTH_LONG).show()
+                activeTab = MainTab.SETUP
+            }
+        }
+    }
+
+    val homeWallpaper = wallpapers.firstOrNull { it.id == prefs.activeWallpaperId } ?: wallpapers.first()
+    val lockWallpaper = wallpapers.firstOrNull { it.id == prefs.effectiveLockWallpaperId } ?: homeWallpaper
+
+    val setupStepsDone = (if (isLiveActive) 1 else 0) + (if (isBatteryUnrestricted) 1 else 0)
+
+    Box(modifier = Modifier.fillMaxSize().background(AetherColors.Obsidian)) {
+        // Primary tab content with smooth directional slide + fade transitions
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = {
+                val forward = targetState.ordinal >= initialState.ordinal
+                val slideIn = slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) {
+                    if (forward) it / 8 else -it / 8
+                }
+                val slideOut = slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) {
+                    if (forward) -it / 10 else it / 10
+                }
+                (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + slideIn)
+                    .togetherWith(fadeOut(spring(stiffness = Spring.StiffnessMedium)) + slideOut)
+            },
+            label = "tabTransition"
+        ) { tab ->
+            when (tab) {
+                MainTab.GALLERY -> GalleryScreen(
+                    wallpapers = wallpapers,
+                    selectedId = selectedId,
+                    activeHomeId = prefs.activeWallpaperId,
+                    activeLockId = prefs.effectiveLockWallpaperId,
+                    isLiveWallpaperActive = isLiveActive,
+                    setupStepsDone = setupStepsDone,
+                    targetFps = prefs.frameRateMode.targetFps,
+                    shaderScale = prefs.shaderQuality.scale,
+                    ripplesEnabled = prefs.globalTouchRipples,
+                    onSelect = { selectedId = it.id },
+                    onOpenEditor = { editorSession = EditorSession(it, isNewRemix = false) },
+                    onQuickApply = { pendingApply = PendingApply(it, closeEditorAfter = false) },
+                    onOpenSetup = { activeTab = MainTab.SETUP },
+                    onOpenCreate = { activeTab = MainTab.CREATE }
+                )
+
+                MainTab.CREATE -> CreateScreen(
+                    isImporting = isImporting,
+                    importError = importError,
+                    onImportMediaClick = {
+                        importError = null
+                        onLaunchMediaPicker { uri ->
+                            isImporting = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    repository.importMedia(uri)
+                                }
+                                isImporting = false
+                                result.onSuccess { created ->
+                                    refreshList()
+                                    selectedId = created.id
+                                    editorSession = EditorSession(created, isNewRemix = false)
+                                }.onFailure { err ->
+                                    importError = err.message ?: "Could not import that file."
+                                }
+                            }
+                        }
+                    },
+                    onRemixShader = { base ->
+                        val remix = base.copy(
+                            title = "${base.title} Remix",
+                            builtIn = false
+                        )
+                        editorSession = EditorSession(remix, isNewRemix = true)
+                    }
+                )
+
+                MainTab.SETUP -> SetupScreen(
+                    isWallpaperActive = isLiveActive,
+                    isLockWallpaperActive = isLockLiveActive,
+                    homeWallpaper = homeWallpaper,
+                    lockWallpaper = lockWallpaper,
+                    hasSeparateLock = prefs.lockWallpaperId != null && prefs.lockWallpaperId != prefs.activeWallpaperId,
+                    isBatteryUnrestricted = isBatteryUnrestricted,
+                    isPowerSaveMode = isPowerSave,
+                    updateNote = Updater.note.value,
+                    needsLocalNetPermission = needsLocalNet,
+                    needsNotificationPermission = needsNotifPerm,
+                    preferences = prefs,
+                    onChangeHomeWallpaper = {
+                        selectedId = homeWallpaper.id
+                        activeTab = MainTab.GALLERY
+                    },
+                    onChangeLockWallpaper = {
+                        selectedId = lockWallpaper.id
+                        activeTab = MainTab.GALLERY
+                    },
+                    onOpenWallpaperPreview = { SystemSettingsHelper.openLiveWallpaperPreview(context) },
+                    onOpenBatterySettings = { SystemSettingsHelper.openBatteryOptimizationDirect(context) },
+                    onOpenAppInfo = { SystemSettingsHelper.openAppInfo(context) },
+                    onCheckForUpdates = { Updater.checkNow(context) },
+                    onRequestLocalNet = {
+                        onRequestPermission(Updater.LOCAL_NET_PERMISSION) {
+                            refreshSystemStatus()
+                            Updater.checkNow(context)
+                        }
+                    },
+                    onRequestNotifications = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            onRequestPermission(Manifest.permission.POST_NOTIFICATIONS) {
+                                refreshSystemStatus()
+                            }
+                        }
+                    },
+                    onOpenWallpaperChooser = { SystemSettingsHelper.openLiveWallpaperChooser(context) },
+                    onOpenDisplaySettings = { SystemSettingsHelper.openDisplaySettings(context) },
+                    onOpenBatterySaverSettings = { SystemSettingsHelper.openBatterySaverSettings(context) },
+                    onUpdatePreferences = { updated ->
+                        repository.savePreferences(updated)
+                        prefs = updated
+                    }
+                )
+            }
+        }
+
+        // Persistent floating glass navigation dock
+        AnimatedVisibility(
+            visible = editorSession == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            FloatingBottomBar(
+                selectedTab = activeTab,
+                onSelect = { activeTab = it },
+                setupNeedsAttention = setupStepsDone < 2
+            )
+        }
+
+        // server auto-update banner pinned gracefully above every screen
+        UpdateBanner(modifier = Modifier.align(Alignment.TopCenter))
+
+        // Full-screen Live Preview & Studio Editor overlay with fluid scale + fade entrance
+        AnimatedVisibility(
+            visible = editorSession != null,
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                scaleIn(initialScale = 0.94f, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                scaleOut(targetScale = 0.96f, animationSpec = spring(stiffness = Spring.StiffnessMedium))
+        ) {
+            val session = editorSession
+            if (session != null) {
+                PreviewEditorScreen(
+                    initialConfig = session.config,
+                    isNewRemix = session.isNewRemix,
+                    showClockOverlayInitially = prefs.showClockOverlayInPreview,
+                    targetFps = prefs.frameRateMode.targetFps,
+                    shaderScale = prefs.shaderQuality.scale,
+                    onBack = {
+                        editorSession = null
+                        refreshList()
+                    },
+                    onSaveAndApply = { updated ->
+                        val finalCfg = if (session.isNewRemix) {
+                            repository.duplicateAsCustom(updated, updated.title)
+                        } else {
+                            updated
+                        }
+                        refreshList()
+                        pendingApply = PendingApply(finalCfg, closeEditorAfter = true)
+                    },
+                    onSaveCopy = { updated, title ->
+                        val copy = repository.duplicateAsCustom(updated, title)
+                        refreshList()
+                        selectedId = copy.id
+                        editorSession = EditorSession(copy, isNewRemix = false)
+                        Toast.makeText(context, "Saved \"${copy.title}\"", Toast.LENGTH_SHORT).show()
+                    },
+                    onResetBuiltIn = { target ->
+                        repository.resetBuiltIn(target.id)
+                        refreshList()
+                        val fresh = wallpapers.firstOrNull { it.id == target.id } ?: target
+                        editorSession = EditorSession(fresh, isNewRemix = false)
+                        Toast.makeText(context, "Reset to default look", Toast.LENGTH_SHORT).show()
+                    },
+                    onDeleteCustom = { target ->
+                        repository.deleteCustomWallpaper(target.id)
+                        refreshList()
+                        selectedId = BuiltInWallpapers.SANCTUARY_ID
+                        editorSession = null
+                        Toast.makeText(context, "Removed \"${target.title}\"", Toast.LENGTH_SHORT).show()
+                    },
+                    onToggleClockOverlay = { show ->
+                        val updated = prefs.copy(showClockOverlayInPreview = show)
+                        repository.savePreferences(updated)
+                        prefs = updated
+                    }
+                )
+            }
+        }
+
+        // Sleek Home / Lock / Both target picker overlay
+        AnimatedVisibility(
+            visible = pendingApply != null,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            val req = pendingApply
+            if (req != null) {
+                ApplyTargetSheet(
+                    wallpaper = req.config,
+                    currentHome = homeWallpaper,
+                    currentLock = lockWallpaper,
+                    onSelect = { target ->
+                        pendingApply = null
+                        applyWallpaper(req.config, target)
+                        if (req.closeEditorAfter) {
+                            editorSession = null
+                        }
+                    },
+                    onDismiss = { pendingApply = null }
+                )
+            }
+        }
+    }
+}

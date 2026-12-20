@@ -1,0 +1,426 @@
+package com.aether.livewall.model
+
+enum class ShaderKind(
+    val id: String,
+    val defaultTitle: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val isComplexShowcase: Boolean,
+    val tierLabel: String,
+    val defaultPaletteId: String
+) {
+    AETHER_SANCTUARY(
+        id = "aether_sanctuary",
+        defaultTitle = "Aether Sanctuary",
+        shortLabel = "Sanctuary",
+        subtitle = "Volumetric nebula, eclipse prism core & orbital rings",
+        isComplexShowcase = true,
+        tierLabel = "FLAGSHIP SHOWCASE",
+        defaultPaletteId = "celestial"
+    ),
+    GARGANTUA(
+        id = "gargantua",
+        defaultTitle = "Gargantua",
+        shortLabel = "Black Hole",
+        subtitle = "Relativistic black hole, lensed accretion disk & photon ring",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "event_horizon"
+    ),
+    ASTRAL_MEDUSA(
+        id = "astral_medusa",
+        defaultTitle = "Astral Medusa",
+        shortLabel = "Medusa",
+        subtitle = "Bioluminescent glass jellyfish with flowing silk tentacles",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "abyssal"
+    ),
+    SHATTERED_PRISM(
+        id = "shattered_prism",
+        defaultTitle = "Shattered Prism",
+        shortLabel = "Prism 3D",
+        subtitle = "Raymarched 3D crystal monolith, shards & spectral dispersion",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "diamond"
+    ),
+    NEON_RAIN(
+        id = "neon_rain",
+        defaultTitle = "Neon Rain",
+        shortLabel = "Neon Rain",
+        subtitle = "Rainy night glass refracting soft city bokeh & sliding drops",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "neon_noir"
+    ),
+    GILDED_KINTSUGI(
+        id = "gilded_kintsugi",
+        defaultTitle = "Gilded Kintsugi",
+        shortLabel = "Kintsugi",
+        subtitle = "Sculpted volcanic obsidian marble veined with molten gold",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "kintsugi"
+    ),
+    SILK_AURORA(
+        id = "silk_aurora",
+        defaultTitle = "Silk Aurora",
+        shortLabel = "Aurora",
+        subtitle = "Minimal luminous ribbons drifting across velvet dark",
+        isComplexShowcase = false,
+        tierLabel = "MINIMAL MOTION",
+        defaultPaletteId = "aurora"
+    ),
+    LIQUID_OBSIDIAN(
+        id = "liquid_obsidian",
+        defaultTitle = "Liquid Obsidian",
+        shortLabel = "Obsidian",
+        subtitle = "Dark mercury ripples with iridescent rim contours",
+        isComplexShowcase = false,
+        tierLabel = "MINIMAL MOTION",
+        defaultPaletteId = "titanium"
+    );
+
+    companion object {
+        fun fromId(id: String?): ShaderKind =
+            entries.firstOrNull { it.id == id } ?: AETHER_SANCTUARY
+    }
+}
+
+enum class WallpaperKind(val id: String) {
+    SHADER("shader"),
+    VIDEO("video"),
+    ANIMATED_IMAGE("animated_image"),
+    PHOTO("photo");
+
+    companion object {
+        fun fromId(id: String?): WallpaperKind =
+            entries.firstOrNull { it.id == id } ?: SHADER
+    }
+}
+
+enum class ScaleMode(val id: String, val label: String) {
+    FILL("fill", "Fill screen"),
+    FIT("fit", "Fit whole frame");
+
+    companion object {
+        fun fromId(id: String?): ScaleMode =
+            entries.firstOrNull { it.id == id } ?: FILL
+    }
+}
+
+enum class FrameRateMode(val id: String, val label: String, val targetFps: Int, val note: String) {
+    SAVER("saver", "30 Hz", 30, "Battery saver"),
+    BALANCED("balanced", "60 Hz", 60, "Balanced"),
+    ULTRA("ultra", "120 Hz", 120, "Max smooth");
+
+    companion object {
+        fun fromId(id: String?): FrameRateMode =
+            entries.firstOrNull { it.id == id } ?: BALANCED
+    }
+}
+
+enum class ShaderQuality(val id: String, val label: String, val scale: Float, val note: String) {
+    ECO("eco", "Eco", 0.55f, "55% scale"),
+    SMART("smart", "Smart", 0.75f, "75% scale"),
+    NATIVE("native", "Native", 1.0f, "100% scale");
+
+    companion object {
+        fun fromId(id: String?): ShaderQuality =
+            entries.firstOrNull { it.id == id } ?: SMART
+    }
+}
+
+data class PalettePreset(
+    val id: String,
+    val name: String,
+    val backgroundHex: Long,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val accentHex: Long
+) {
+    fun bgRgb(): FloatArray = hexToRgb(backgroundHex)
+    fun primaryRgb(): FloatArray = hexToRgb(primaryHex)
+    fun secondaryRgb(): FloatArray = hexToRgb(secondaryHex)
+    fun accentRgb(): FloatArray = hexToRgb(accentHex)
+
+    companion object {
+        val ALL: List<PalettePreset> = listOf(
+            PalettePreset(
+                id = "celestial",
+                name = "Celestial",
+                backgroundHex = 0xFF02030AL,
+                primaryHex = 0xFF5CE1E6L,
+                secondaryHex = 0xFF8B6BFFL,
+                accentHex = 0xFFF6D28BL
+            ),
+            PalettePreset(
+                id = "event_horizon",
+                name = "Horizon",
+                backgroundHex = 0xFF010104L,
+                primaryHex = 0xFFFFB85CL,
+                secondaryHex = 0xFFE85A2CL,
+                accentHex = 0xFFFFF1D0L
+            ),
+            PalettePreset(
+                id = "abyssal",
+                name = "Abyssal",
+                backgroundHex = 0xFF01060FL,
+                primaryHex = 0xFF42F5E6L,
+                secondaryHex = 0xFF3E63FFL,
+                accentHex = 0xFFFF7BD5L
+            ),
+            PalettePreset(
+                id = "diamond",
+                name = "Diamond",
+                backgroundHex = 0xFF03040BL,
+                primaryHex = 0xFF72F0FFL,
+                secondaryHex = 0xFFB888FFL,
+                accentHex = 0xFFFFD0B0L
+            ),
+            PalettePreset(
+                id = "neon_noir",
+                name = "Noir",
+                backgroundHex = 0xFF03040BL,
+                primaryHex = 0xFF33E2FFL,
+                secondaryHex = 0xFF9F4BFFL,
+                accentHex = 0xFFFF7A9EL
+            ),
+            PalettePreset(
+                id = "kintsugi",
+                name = "Kintsugi",
+                backgroundHex = 0xFF060608L,
+                primaryHex = 0xFFE5B350L,
+                secondaryHex = 0xFFA66B28L,
+                accentHex = 0xFFFFEAB5L
+            ),
+            PalettePreset(
+                id = "aurora",
+                name = "Borealis",
+                backgroundHex = 0xFF02080BL,
+                primaryHex = 0xFF38E8B0L,
+                secondaryHex = 0xFF4FB8FFL,
+                accentHex = 0xFFC084FCL
+            ),
+            PalettePreset(
+                id = "titanium",
+                name = "Titanium",
+                backgroundHex = 0xFF040508L,
+                primaryHex = 0xFFDCE7F7L,
+                secondaryHex = 0xFF6B8FBFL,
+                accentHex = 0xFFE8C88CL
+            ),
+            PalettePreset(
+                id = "eclipse",
+                name = "Eclipse",
+                backgroundHex = 0xFF060304L,
+                primaryHex = 0xFFFF9E44L,
+                secondaryHex = 0xFFE85275L,
+                accentHex = 0xFFFFE4A8L
+            ),
+            PalettePreset(
+                id = "velvet",
+                name = "Velvet",
+                backgroundHex = 0xFF06020AL,
+                primaryHex = 0xFFF472B6L,
+                secondaryHex = 0xFF7B85FCL,
+                accentHex = 0xFFFCD3B5L
+            )
+        )
+
+        fun byId(id: String?): PalettePreset =
+            ALL.firstOrNull { it.id == id } ?: ALL.first()
+
+        private fun hexToRgb(argb: Long): FloatArray = floatArrayOf(
+            ((argb shr 16) and 0xFFL) / 255f,
+            ((argb shr 8) and 0xFFL) / 255f,
+            (argb and 0xFFL) / 255f
+        )
+    }
+}
+
+data class WallpaperConfig(
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    val kind: WallpaperKind = WallpaperKind.SHADER,
+    val builtIn: Boolean = false,
+    val shaderKind: ShaderKind = ShaderKind.AETHER_SANCTUARY,
+    val paletteId: String = "celestial",
+    val mediaPath: String? = null,
+    val mediaThumbPath: String? = null,
+    val mediaWidth: Int = 0,
+    val mediaHeight: Int = 0,
+    val mediaDurationMs: Long = 0L,
+    val mediaSizeBytes: Long = 0L,
+    val speed: Float = 1.0f,
+    val intensity: Float = 1.0f,
+    val dim: Float = 0.08f,
+    val vignette: Float = 0.25f,
+    val parallax: Float = 0.7f,
+    val scaleMode: ScaleMode = ScaleMode.FILL,
+    val cropOffsetX: Float = 0.5f,
+    val cropOffsetY: Float = 0.5f,
+    val posX: Float = 0.0f,
+    val posY: Float = 0.0f,
+    val zoom: Float = 1.0f,
+    val touchRipples: Boolean = true,
+    val createdAtMs: Long = 0L
+)
+
+enum class ApplyTarget(val label: String, val description: String) {
+    BOTH("Home & Lock screen", "Show this wallpaper everywhere"),
+    HOME("Home screen only", "Keep your separate lock screen"),
+    LOCK("Lock screen only", "Keep your current home screen")
+}
+
+data class AppPreferences(
+    val activeWallpaperId: String = BuiltInWallpapers.SANCTUARY_ID,
+    val lockWallpaperId: String? = null, // null = match Home screen
+    val frameRateMode: FrameRateMode = FrameRateMode.BALANCED,
+    val shaderQuality: ShaderQuality = ShaderQuality.SMART,
+    val pauseOnPowerSaver: Boolean = true,
+    val adaptiveThermal: Boolean = true,
+    val tiltParallaxEnabled: Boolean = true,
+    val swipeParallaxEnabled: Boolean = true,
+    val globalTouchRipples: Boolean = true,
+    val showClockOverlayInPreview: Boolean = true
+) {
+    val effectiveLockWallpaperId: String
+        get() = lockWallpaperId ?: activeWallpaperId
+}
+
+object BuiltInWallpapers {
+    const val SANCTUARY_ID = "builtin_aether_sanctuary"
+    const val GARGANTUA_ID = "builtin_gargantua"
+    const val MEDUSA_ID = "builtin_astral_medusa"
+    const val PRISM_ID = "builtin_shattered_prism"
+    const val NEON_RAIN_ID = "builtin_neon_rain"
+    const val KINTSUGI_ID = "builtin_gilded_kintsugi"
+    const val AURORA_ID = "builtin_silk_aurora"
+    const val OBSIDIAN_ID = "builtin_liquid_obsidian"
+
+    val ALL: List<WallpaperConfig> = listOf(
+        WallpaperConfig(
+            id = SANCTUARY_ID,
+            title = "Aether Sanctuary",
+            subtitle = "Celestial nebula, eclipse prism core & orbital rings",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.AETHER_SANCTUARY,
+            paletteId = "celestial",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.05f,
+            vignette = 0.24f,
+            parallax = 0.8f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = GARGANTUA_ID,
+            title = "Gargantua",
+            subtitle = "Relativistic black hole, lensed accretion disk & photon ring",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.GARGANTUA,
+            paletteId = "event_horizon",
+            speed = 0.95f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.26f,
+            parallax = 0.82f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = MEDUSA_ID,
+            title = "Astral Medusa",
+            subtitle = "Bioluminescent glass jellyfish with flowing silk tentacles",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.ASTRAL_MEDUSA,
+            paletteId = "abyssal",
+            speed = 1.0f,
+            intensity = 1.06f,
+            dim = 0.04f,
+            vignette = 0.22f,
+            parallax = 0.8f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = PRISM_ID,
+            title = "Shattered Prism",
+            subtitle = "Raymarched 3D crystal monolith, shards & dispersion",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.SHATTERED_PRISM,
+            paletteId = "diamond",
+            speed = 1.0f,
+            intensity = 1.04f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.9f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = NEON_RAIN_ID,
+            title = "Neon Rain",
+            subtitle = "Rainy night glass refracting soft city bokeh & drops",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.NEON_RAIN,
+            paletteId = "neon_noir",
+            speed = 1.0f,
+            intensity = 1.08f,
+            dim = 0.05f,
+            vignette = 0.28f,
+            parallax = 0.72f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = KINTSUGI_ID,
+            title = "Gilded Kintsugi",
+            subtitle = "Volcanic obsidian marble veined with molten gold",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.GILDED_KINTSUGI,
+            paletteId = "kintsugi",
+            speed = 0.95f,
+            intensity = 1.08f,
+            dim = 0.04f,
+            vignette = 0.22f,
+            parallax = 0.78f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = AURORA_ID,
+            title = "Silk Aurora",
+            subtitle = "Flowing iridescent light ribbons on deep obsidian",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.SILK_AURORA,
+            paletteId = "aurora",
+            speed = 1.0f,
+            intensity = 1.0f,
+            dim = 0.05f,
+            vignette = 0.2f,
+            parallax = 0.65f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = OBSIDIAN_ID,
+            title = "Liquid Obsidian",
+            subtitle = "Dark mercury waves with crisp luminous contours",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.LIQUID_OBSIDIAN,
+            paletteId = "titanium",
+            speed = 0.9f,
+            intensity = 1.0f,
+            dim = 0.04f,
+            vignette = 0.28f,
+            parallax = 0.7f,
+            touchRipples = true
+        )
+    )
+}

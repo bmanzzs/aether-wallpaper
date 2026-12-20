@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tilted orbital ring 1 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-28">
+        <path
+            android:pathData="M24,54 A30,12 0 1,0 84,54 A30,12 0 1,0 24,54"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="24"
+                    android:startY="44"
+                    android:endX="84"
+                    android:endY="64">
+                    <item android:offset="0" android:color="#5CE1E6" />
+                    <item android:offset="0.5" android:color="#A78BFA" />
+                    <item android:offset="1" android:color="#F6D28B" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Tilted orbital ring 2 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="32">
+        <path
+            android:pathData="M26,54 A28,10.5 0 1,0 82,54 A28,10.5 0 1,0 26,54"
+            android:strokeWidth="1.9"
+            android:strokeAlpha="0.82"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="26"
+                    android:startY="54"
+                    android:endX="82"
+                    android:endY="54">
+                    <item android:offset="0" android:color="#F6D28B" />
+                    <item android:offset="0.5" android:color="#5CE1E6" />
+                    <item android:offset="1" android:color="#9B7BFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+    <!-- Central luminous eclipse orb -->
+    <path android:pathData="M54,54m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="41"
+                android:startY="41"
+                android:endX="67"
+                android:endY="67">
+                <item android:offset="0" android:color="#FFFFFF" />
+                <item android:offset="0.38" android:color="#7EEEF2" />
+                <item android:offset="0.78" android:color="#9B7BFF" />
+                <item android:offset="1" android:color="#312E81" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle inner crescent highlight -->
+    <path
+        android:pathData="M54,43.5 A10.5,10.5 0 0,1 64.5,54"
+        android:strokeWidth="1.6"
+        android:strokeColor="#EEFFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Orbiting star spark -->
+    <path
+        android:pathData="M78,39 L79.4,42.6 L83,44 L79.4,45.4 L78,49 L76.6,45.4 L73,44 L76.6,42.6 Z"
+        android:fillColor="#FFF5DA" />
+</vector>
