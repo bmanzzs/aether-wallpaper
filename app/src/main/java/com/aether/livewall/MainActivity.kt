@@ -133,22 +133,6 @@ private fun AetherApp(
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
     var pendingApply by remember { mutableStateOf<PendingApply?>(null) }
 
-    // Pop forward-navigated overlays and tabs in reverse order before letting Android exit.
-    BackHandler(
-        enabled = pendingApply != null || editorSession != null ||
-            (activeTab == MainTab.GALLERY && showAllGrid) || activeTab != MainTab.GALLERY
-    ) {
-        when {
-            pendingApply != null -> pendingApply = null
-            editorSession != null -> {
-                editorSession = null
-                refreshList()
-            }
-            activeTab == MainTab.GALLERY && showAllGrid -> showAllGrid = false
-            activeTab != MainTab.GALLERY -> activeTab = MainTab.GALLERY
-        }
-    }
-
     var isLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherActiveWallpaper(context)) }
     var isLockLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherLockActive(context)) }
     var isBatteryUnrestricted by remember { mutableStateOf(SystemSettingsHelper.isIgnoringBatteryOptimizations(context)) }
@@ -167,6 +151,22 @@ private fun AetherApp(
     fun refreshList() {
         wallpapers = repository.loadAllWallpapers()
         prefs = repository.loadPreferences()
+    }
+
+    // Pop forward-navigated overlays and tabs in reverse order before letting Android exit.
+    BackHandler(
+        enabled = pendingApply != null || editorSession != null ||
+            (activeTab == MainTab.GALLERY && showAllGrid) || activeTab != MainTab.GALLERY
+    ) {
+        when {
+            pendingApply != null -> pendingApply = null
+            editorSession != null -> {
+                editorSession = null
+                refreshList()
+            }
+            activeTab == MainTab.GALLERY && showAllGrid -> showAllGrid = false
+            activeTab != MainTab.GALLERY -> activeTab = MainTab.GALLERY
+        }
     }
 
     fun refreshSystemStatus() {
