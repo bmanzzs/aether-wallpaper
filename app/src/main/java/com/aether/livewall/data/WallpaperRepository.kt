@@ -14,8 +14,10 @@ import com.aether.livewall.model.FrameRateMode
 import com.aether.livewall.model.ScaleMode
 import com.aether.livewall.model.ShaderKind
 import com.aether.livewall.model.ShaderQuality
+import com.aether.livewall.model.WallpaperAssignment
 import com.aether.livewall.model.WallpaperConfig
 import com.aether.livewall.model.WallpaperKind
+import com.aether.livewall.model.WallpaperSelection
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -74,34 +76,33 @@ class WallpaperRepository(context: Context) {
         setBothWallpapers(id)
     }
 
-    fun setHomeWallpaper(id: String) {
-        // If user previously mirrored Lock to Home (null), keep the previous Home on Lock?
-        // No: explicit "Home only" preserves whatever Lock was actually showing right now!
+    private fun currentAssignment(): WallpaperAssignment {
         val cur = loadPreferences()
-        val preservedLock = cur.lockWallpaperId ?: cur.activeWallpaperId
-        val nextLock = if (preservedLock == id) null else preservedLock
-        prefs.edit()
-            .putString(KEY_ACTIVE_ID, id)
-            .putString(KEY_LOCK_ID, nextLock)
+        return WallpaperAssignment(homeId = cur.activeWallpaperId, lockId = cur.lockWallpaperId)
+    }
+
+    private fun saveAssignment(next: WallpaperAssignment) {
+        val editor = prefs.edit()
+            .putString(KEY_ACTIVE_ID, next.homeId)
             .putLong(KEY_REVISION, System.currentTimeMillis())
-            .apply()
+        if (next.lockId == null) {
+            editor.remove(KEY_LOCK_ID)
+        } else {
+            editor.putString(KEY_LOCK_ID, next.lockId)
+        }
+        editor.apply()
+    }
+
+    fun setHomeWallpaper(id: String) {
+        saveAssignment(WallpaperSelection.setHome(currentAssignment(), id))
     }
 
     fun setLockWallpaper(id: String) {
-        val cur = loadPreferences()
-        val nextLock = if (id == cur.activeWallpaperId) null else id
-        prefs.edit()
-            .putString(KEY_LOCK_ID, nextLock)
-            .putLong(KEY_REVISION, System.currentTimeMillis())
-            .apply()
+        saveAssignment(WallpaperSelection.setLock(currentAssignment(), id))
     }
 
     fun setBothWallpapers(id: String) {
-        prefs.edit()
-            .putString(KEY_ACTIVE_ID, id)
-            .remove(KEY_LOCK_ID)
-            .putLong(KEY_REVISION, System.currentTimeMillis())
-            .apply()
+        saveAssignment(WallpaperSelection.setBoth(id))
     }
 
     fun loadBuiltInOverrides(): List<WallpaperConfig> {
@@ -180,12 +181,10 @@ class WallpaperRepository(context: Context) {
         target.mediaThumbPath?.let { path -> runCatching { File(path).delete() } }
         val remaining = existing.filterNot { it.id == id }
         saveCustomList(remaining)
-        val cur = loadPreferences()
-        if (cur.activeWallpaperId == id) {
-            setHomeWallpaper(BuiltInWallpapers.SANCTUARY_ID)
-        }
-        if (cur.lockWallpaperId == id) {
-            prefs.edit().remove(KEY_LOCK_ID).putLong(KEY_REVISION, System.currentTimeMillis()).apply()
+        val cur = currentAssignment()
+        val next = WallpaperSelection.onDelete(cur, id, BuiltInWallpapers.SANCTUARY_ID)
+        if (next != cur) {
+            saveAssignment(next)
         }
     }
 

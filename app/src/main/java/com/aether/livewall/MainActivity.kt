@@ -403,7 +403,9 @@ private fun AetherApp(
                     onDeleteCustom = { target ->
                         repository.deleteCustomWallpaper(target.id)
                         refreshList()
-                        selectedId = BuiltInWallpapers.SANCTUARY_ID
+                        if (selectedId == target.id) {
+                            selectedId = prefs.activeWallpaperId
+                        }
                         editorSession = null
                         Toast.makeText(context, "Removed \"${target.title}\"", Toast.LENGTH_SHORT).show()
                     },
