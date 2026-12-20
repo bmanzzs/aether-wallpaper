@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import com.aether.livewall.model.WallpaperConfig
+import com.aether.livewall.model.WallpaperKind
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
@@ -93,6 +94,9 @@ class EglRenderThread(
     private var configDirty: Boolean = true
 
     @Volatile
+    private var lastInteractionNs: Long = SystemClock.elapsedRealtimeNanos()
+
+    @Volatile
     private var renderHandler: Handler? = null
 
     private val wakePending = AtomicBoolean(false)
@@ -116,6 +120,7 @@ class EglRenderThread(
         config = newConfig
         configDirty = true
         contentDirty = true
+        lastInteractionNs = SystemClock.elapsedRealtimeNanos()
         wake()
     }
 
@@ -147,7 +152,10 @@ class EglRenderThread(
 
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
-        if (isVisible) contentDirty = true
+        if (isVisible) {
+            contentDirty = true
+            lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+        }
         wake()
     }
 
@@ -159,8 +167,12 @@ class EglRenderThread(
 
     fun setSwipeOffset(xOffset: Float) {
         val next = ((xOffset - 0.5f) * 2f).coerceIn(-1f, 1f)
-        if (abs(next - swipeParallaxX) > 0.001f) {
+        val delta = abs(next - swipeParallaxX)
+        if (delta > 0.001f) {
             swipeParallaxX = next
+            if (delta > 0.005f) {
+                lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+            }
             contentDirty = true
             wake()
         }
@@ -169,9 +181,14 @@ class EglRenderThread(
     fun setTiltOffset(x: Float, y: Float) {
         val nx = x.coerceIn(-1f, 1f)
         val ny = y.coerceIn(-1f, 1f)
-        if (abs(nx - tiltParallaxX) > 0.003f || abs(ny - tiltParallaxY) > 0.003f) {
+        val dx = abs(nx - tiltParallaxX)
+        val dy = abs(ny - tiltParallaxY)
+        if (dx > 0.003f || dy > 0.003f) {
             tiltParallaxX = nx
             tiltParallaxY = ny
+            if (dx > 0.02f || dy > 0.02f) {
+                lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+            }
             contentDirty = true
             wake()
         }
@@ -191,6 +208,7 @@ class EglRenderThread(
             rStrength[i] = strength.coerceIn(0.2f, 1.4f)
             rippleWriteIdx = (i + 1) and 3
         }
+        lastInteractionNs = SystemClock.elapsedRealtimeNanos()
         contentDirty = true
         wake()
     }
@@ -225,9 +243,17 @@ class EglRenderThread(
         }
     }
 
-    private fun desiredVoteFps(): Float {
+    private fun desiredEffectiveFps(nowNs: Long, hasRipples: Boolean): Int {
+        val base = min(targetFps, thermalCapFps).coerceAtLeast(1)
+        val photoIdle = config.kind == WallpaperKind.PHOTO &&
+            !hasRipples &&
+            (nowNs - lastInteractionNs) > PHOTO_IDLE_DELAY_NS
+        return if (photoIdle) min(base, PHOTO_IDLE_FPS) else base
+    }
+
+    private fun desiredVoteFps(nowNs: Long = SystemClock.elapsedRealtimeNanos()): Float {
         if (!visible || pausedForPowerSave) return 0f
-        return min(targetFps, thermalCapFps).toFloat()
+        return desiredEffectiveFps(nowNs, hasActiveRipples()).toFloat()
     }
 
     private var looperRef: Looper? = null
@@ -366,14 +392,13 @@ class EglRenderThread(
                 renderer.setSize(surfaceWidth, surfaceHeight)
             }
 
-            val voteFps = desiredVoteFps()
-            applySurfaceFrameRate(voteFps)
-            val effectiveFps = min(targetFps, thermalCapFps).coerceAtLeast(1)
+            val hasRipples = hasActiveRipples()
+            val effectiveFps = desiredEffectiveFps(frameTimeNanos, hasRipples)
+            applySurfaceFrameRate(if (!visible || pausedForPowerSave) 0f else effectiveFps.toFloat())
             val vsyncStep = max(1, (displayRefreshHz / effectiveFps.toFloat()).roundToInt())
 
             vsyncCount++
             val urgent = force || sizeDirty || configDirty || !drewStaticOnce
-            val hasRipples = hasActiveRipples()
             if (!urgent && !hasRipples && (vsyncCount % vsyncStep != 0L)) {
                 scheduleNextFrame()
                 return
@@ -552,5 +577,7 @@ class EglRenderThread(
         private const val TAG = "EglRenderThread"
         private const val CLOCK_START_SEC = 2.4
         private const val CLOCK_WRAP_SEC = 1800.0
+        private const val PHOTO_IDLE_DELAY_NS = 1_500_000_000L
+        private const val PHOTO_IDLE_FPS = 20
     }
 }
