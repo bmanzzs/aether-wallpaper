@@ -181,14 +181,24 @@ private fun AetherApp(
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refreshSystemStatus()
-                refreshList()
-                Updater.onStart(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    Updater.appInForeground = true
+                    refreshSystemStatus()
+                    refreshList()
+                    Updater.onStart(context)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    Updater.appInForeground = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            Updater.appInForeground = false
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     fun applyWallpaper(config: WallpaperConfig, target: ApplyTarget) {

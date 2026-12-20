@@ -1,9 +1,5 @@
 package com.aether.livewall.update
 
-import android.Manifest
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -19,7 +15,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import com.aether.livewall.BuildConfig
-import com.aether.livewall.MainActivity
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -40,9 +35,6 @@ object Updater {
     const val LOCAL_NET_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
     private const val TAG = "AetherUpdater"
-    private const val CHANNEL_ID = "aether_updates"
-    private const val NOTIF_AVAILABLE_ID = 2041
-    private const val NOTIF_UPDATED_ID = 2042
     private const val CHECK_EVERY_MS = 60_000L
     private const val LATER_MS = 24 * 3_600_000L
 
@@ -75,8 +67,12 @@ object Updater {
     @Volatile private var lastCheckMs = 0L
     @Volatile private var checking = false
     @Volatile private var downloading = false
+    @Volatile private var installing = false
     @Volatile private var cancelled = false
+    @Volatile var appInForeground = false
     private var readyFile: File? = null
+
+    fun busy(): Boolean = checking || downloading || installing
 
     fun needsLocalNetPermission(): Boolean = Build.VERSION.SDK_INT >= 37
 
@@ -100,6 +96,7 @@ object Updater {
 
     fun onStart(ctx: Context) {
         if (BuildConfig.DEBUG) return
+        UpdateNotices.setUp(ctx)
         announceReplacedAndCleanUp(ctx)
         val cur = state.value
         val ready = readyFile
@@ -127,70 +124,135 @@ object Updater {
     fun installedVersion(ctx: Context): String =
         runCatching { mine(ctx).versionName.orEmpty() }.getOrDefault(BuildConfig.VERSION_NAME)
 
+    /** Synchronous check called by [UpdateCheckJob] every 15 minutes. */
+    fun backgroundCheck(ctx: Context) {
+        if (BuildConfig.DEBUG) return
+        if (busy()) return
+        val app = ctx.applicationContext
+        val result = fetchOffer(app)
+        val found = result.offer
+        val have = installedVersion(app)
+        if (found != null && newer(found.version, have) && !laterFor(app, found.version)) {
+            if (!busy()) {
+                state.value = State.Available(found)
+            }
+            notifyReadyOnce(app, found)
+        } else if (result.answered && found == null) {
+            UpdateNotices.clear(app)
+        }
+    }
+
+    /**
+     * Entry point for [UpdateService] (notification Update / Install / Try again buttons).
+     * Returns null when work started (so the service watches [state]), or an error string otherwise.
+     */
+    fun updateFromNotice(ctx: Context): String? {
+        if (BuildConfig.DEBUG) return "Updates are disabled in debug builds."
+        val app = ctx.applicationContext
+        val cur = state.value
+        val ready = readyFile
+        if (cur is State.NeedsPermission && ready != null && ready.exists()) {
+            if (app.packageManager.canRequestPackageInstalls()) {
+                install(app, cur.offer, ready)
+                return null
+            }
+            return null
+        }
+        val existingOffer = when (cur) {
+            is State.Available -> cur.offer
+            is State.Failed -> cur.offer
+            else -> null
+        }
+        if (existingOffer != null) {
+            download(app, existingOffer)
+            return null
+        }
+        val res = fetchOffer(app)
+        val found = res.offer
+        val have = installedVersion(app)
+        return when {
+            found != null && newer(found.version, have) -> {
+                download(app, found)
+                null
+            }
+            !res.answered -> "Couldn't reach your server (${res.lastError ?: "unreachable"})."
+            res.notOfferedYet -> "The server isn't serving Aether updates yet."
+            else -> "Aether is already up to date ($have)."
+        }
+    }
+
+    private data class FetchResult(
+        val offer: Offer?,
+        val answered: Boolean,
+        val notOfferedYet: Boolean,
+        val lastError: String?
+    )
+
+    private fun fetchOffer(app: Context): FetchResult {
+        var offer: Offer? = null
+        var answered = false
+        var notOfferedYet = false
+        var lastError: String? = null
+        for (base in orderedBases(app)) {
+            try {
+                val json = getJson("$base/api/update/$APP")
+                answered = true
+                if (!json.isNull("version")) {
+                    offer = Offer(
+                        version = json.getString("version"),
+                        file = json.getString("file"),
+                        size = json.getLong("size"),
+                        sha256 = json.getString("sha256").lowercase(),
+                        base = base
+                    )
+                }
+                break
+            } catch (e: HttpCode) {
+                if (e.code == 404) {
+                    answered = true
+                    notOfferedYet = true
+                    break
+                }
+                lastError = e.message
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
+        }
+        return FetchResult(offer, answered, notOfferedYet, lastError)
+    }
+
     private fun check(ctx: Context, manual: Boolean) {
-        if (checking || downloading) return
+        if (checking || downloading || installing) return
         checking = true
         lastCheckMs = SystemClock.elapsedRealtime()
         val app = ctx.applicationContext
 
         Thread({
-            var offer: Offer? = null
-            var answered = false
-            var notOfferedYet = false
-            var lastError: String? = null
-
-            for (base in orderedBases(app)) {
-                try {
-                    val json = getJson("$base/api/update/$APP")
-                    answered = true
-                    if (!json.isNull("version")) {
-                        offer = Offer(
-                            version = json.getString("version"),
-                            file = json.getString("file"),
-                            size = json.getLong("size"),
-                            sha256 = json.getString("sha256").lowercase(),
-                            base = base
-                        )
-                    }
-                    break
-                } catch (e: HttpCode) {
-                    if (e.code == 404) {
-                        answered = true
-                        notOfferedYet = true
-                        break
-                    }
-                    lastError = e.message
-                } catch (e: Exception) {
-                    lastError = e.message ?: e.javaClass.simpleName
-                }
-            }
-
+            val res = fetchOffer(app)
             checking = false
             val have = installedVersion(app)
-            val found = offer
+            val found = res.offer
             when {
                 found != null && newer(found.version, have) -> {
                     if (manual || !laterFor(app, found.version)) {
                         if (state.value !is State.Downloading && state.value !is State.Installing) {
                             state.value = State.Available(found)
                         }
-                        if (shouldNotifyVersion(app, found.version)) {
-                            postAvailableNotification(app, found)
-                        }
+                        notifyReadyOnce(app, found)
                     }
                     if (manual) {
                         note.value = "Aether ${found.version} is ready on your server. Tap Update above."
                     }
                 }
                 !manual -> Unit
-                !answered -> {
-                    val detail = lastError ?: "unreachable"
+                !res.answered -> {
+                    val detail = res.lastError ?: "unreachable"
                     note.value = "Couldn't reach your server ($detail)."
                 }
-                notOfferedYet -> note.value = "The server isn't serving Aether updates yet."
+                res.notOfferedYet -> note.value = "The server isn't serving Aether updates yet."
                 else -> {
                     note.value = "Up to date ($have is the newest on your server)."
-                    cancelNotification(app, NOTIF_AVAILABLE_ID)
+                    UpdateNotices.clear(app)
                 }
             }
         }, "aether-update-check").start()
@@ -209,14 +271,25 @@ object Updater {
             else -> null
         }
         if (offer != null) {
-            prefs(ctx).edit()
-                .putString("later.version", offer.version)
-                .putLong("later.at", System.currentTimeMillis())
-                .apply()
-            cancelNotification(ctx, NOTIF_AVAILABLE_ID)
+            laterVersion(ctx, offer.version)
+        } else {
+            UpdateNotices.clear(ctx)
         }
         if (cur is State.Downloading) cancelled = true
         state.value = State.None
+    }
+
+    /** Hides [version] for 24 h even if the process was cold-started by the notification Later button. */
+    fun laterVersion(ctx: Context, version: String) {
+        prefs(ctx).edit()
+            .putString("later.version", version)
+            .putLong("later.at", System.currentTimeMillis())
+            .apply()
+        UpdateNotices.clear(ctx)
+        val cur = state.value
+        if (cur is State.Available && cur.offer.version == version) {
+            state.value = State.None
+        }
     }
 
     fun openInstallSetting(ctx: Context) {
@@ -228,12 +301,12 @@ object Updater {
     }
 
     fun download(ctx: Context, offer: Offer) {
-        if (downloading) return
+        if (downloading || installing) return
         downloading = true
         cancelled = false
         readyFile = null
         state.value = State.Downloading(offer, 0L)
-        cancelNotification(ctx, NOTIF_AVAILABLE_ID)
+        UpdateNotices.clear(ctx)
 
         val app = ctx.applicationContext
         val dir = File(app.cacheDir, "updates").apply { mkdirs() }
@@ -327,6 +400,7 @@ object Updater {
     }
 
     private fun install(ctx: Context, offer: Offer, file: File) {
+        installing = true
         state.value = State.Installing(offer)
         val app = ctx.applicationContext
         prefs(app).edit().putString("installing", offer.version).apply()
@@ -355,8 +429,11 @@ object Updater {
                     session.commit(result.intentSender)
                 }
             } catch (e: Exception) {
+                installing = false
                 prefs(app).edit().remove("installing").apply()
-                state.value = State.Failed(offer, "Installer failed: ${e.message ?: e.javaClass.simpleName}")
+                val why = "Installer failed: ${e.message ?: e.javaClass.simpleName}"
+                state.value = State.Failed(offer, why)
+                UpdateNotices.failed(app, offer, why)
             }
         }, "aether-update-install").start()
     }
@@ -365,12 +442,21 @@ object Updater {
         val offer = (state.value as? State.Installing)?.offer
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val version = offer?.version ?: prefs(ctx).getString("installing", "").orEmpty()
                 if (confirm != null) {
-                    runCatching { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    if (appInForeground) {
+                        runCatching { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                    // Always expose the confirm intent in the notification shade if backgrounded or dismissed.
+                    UpdateNotices.confirm(ctx, version.ifEmpty { "update" }, confirm)
                 }
             }
-            PackageInstaller.STATUS_SUCCESS -> state.value = State.None
+            PackageInstaller.STATUS_SUCCESS -> {
+                installing = false
+                state.value = State.None
+            }
             else -> {
+                installing = false
                 prefs(ctx).edit().remove("installing").apply()
                 val why = if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
                     "Update cancelled."
@@ -379,9 +465,8 @@ object Updater {
                 }
                 if (offer != null) {
                     state.value = State.Failed(offer, why)
-                } else {
-                    Toast.makeText(ctx, why, Toast.LENGTH_LONG).show()
                 }
+                UpdateNotices.failed(ctx, offer, why)
             }
         }
     }
@@ -389,10 +474,12 @@ object Updater {
     fun replaced(ctx: Context) {
         val p = prefs(ctx)
         val to = p.getString("installing", null) ?: return
+        // Only celebrate when the installed app really matches the version we started installing.
+        if (to != installedVersion(ctx)) return
+        installing = false
         p.edit().remove("installing").putString("updated", to).commit()
         Log.i(TAG, "Updated Aether to $to")
-        cancelNotification(ctx, NOTIF_AVAILABLE_ID)
-        postUpdatedNotification(ctx, to)
+        UpdateNotices.updated(ctx, to)
     }
 
     private fun announceReplacedAndCleanUp(ctx: Context) {
@@ -400,7 +487,7 @@ object Updater {
         val to = p.getString("updated", null)
         if (to != null) {
             p.edit().remove("updated").apply()
-            cancelNotification(ctx, NOTIF_UPDATED_ID)
+            UpdateNotices.clear(ctx)
             if (to == installedVersion(ctx)) {
                 Toast.makeText(ctx, "Aether updated to $to", Toast.LENGTH_SHORT).show()
             }
@@ -414,72 +501,16 @@ object Updater {
         }
     }
 
-    private fun shouldNotifyVersion(ctx: Context, version: String): Boolean {
+    /**
+     * Trap 1: mark a version as announced ONLY when notifications are enabled and notify() succeeded,
+     * so a check that ran before POST_NOTIFICATIONS was granted doesn't silence the version forever.
+     */
+    private fun notifyReadyOnce(ctx: Context, offer: Offer) {
         val p = prefs(ctx)
-        val seen = p.getString("notified.version", null)
-        if (seen == version) return false
-        p.edit().putString("notified.version", version).apply()
-        return true
-    }
-
-    private fun canPostNotifications(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    private fun ensureChannel(ctx: Context): NotificationManager {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
-        )
-        return nm
-    }
-
-    private fun postAvailableNotification(ctx: Context, offer: Offer) {
-        if (!canPostNotifications(ctx)) return
-        val nm = ensureChannel(ctx)
-        val openIntent = Intent(ctx, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        if (p.getString("notified.version", null) == offer.version) return
+        if (UpdateNotices.ready(ctx, offer)) {
+            p.edit().putString("notified.version", offer.version).apply()
         }
-        val pending = PendingIntent.getActivity(
-            ctx,
-            0,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notif = Notification.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Aether ${offer.version} is available")
-            .setContentText("Tap to update from your server.")
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .build()
-        nm.notify(NOTIF_AVAILABLE_ID, notif)
-    }
-
-    private fun postUpdatedNotification(ctx: Context, version: String) {
-        if (!canPostNotifications(ctx)) return
-        val nm = ensureChannel(ctx)
-        val openIntent = Intent(ctx, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val pending = PendingIntent.getActivity(
-            ctx,
-            1,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notif = Notification.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Aether updated to $version")
-            .setContentText("Tap to explore your live wallpapers.")
-            .setContentIntent(pending)
-            .setAutoCancel(true)
-            .build()
-        nm.notify(NOTIF_UPDATED_ID, notif)
-    }
-
-    private fun cancelNotification(ctx: Context, id: Int) {
-        runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(id) }
     }
 
     private class HttpCode(val code: Int) : IOException("server returned HTTP $code")
@@ -547,9 +578,20 @@ object Updater {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            Updater.replaced(context)
-            return
+        when (intent.action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                Updater.replaced(context)
+                return
+            }
+            UpdateNotices.ACTION_LATER -> {
+                val version = intent.getStringExtra(UpdateNotices.EXTRA_VERSION)
+                if (!version.isNullOrBlank()) {
+                    Updater.laterVersion(context, version)
+                } else {
+                    Updater.later(context)
+                }
+                return
+            }
         }
         val confirm = if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
