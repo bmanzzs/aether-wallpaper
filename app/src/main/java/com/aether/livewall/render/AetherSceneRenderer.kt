@@ -346,6 +346,8 @@ class AetherSceneRenderer {
                 val blit = ensureBlitProgram()
                 if (blit != null) {
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboId)
+                    // Hint tiled mobile GPUs to discard the previous frame instead of reloading it from RAM.
+                    GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, FBO_COLOR_ATTACHMENTS, 0)
                     GLES30.glViewport(0, 0, rw, rh)
                     drawShader(config, timeSec, rw.toFloat(), rh.toFloat(), rippleUniform, rippleCount)
 
@@ -822,5 +824,6 @@ class AetherSceneRenderer {
 
     companion object {
         private const val TAG = "AetherSceneRenderer"
+        private val FBO_COLOR_ATTACHMENTS = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
     }
 }
