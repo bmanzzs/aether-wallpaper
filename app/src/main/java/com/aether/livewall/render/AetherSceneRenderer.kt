@@ -40,9 +40,13 @@ class AetherSceneRenderer {
     private var quadVao = 0
 
     private val shaderPrograms = arrayOfNulls<ShaderProgram>(ShaderKind.entries.size)
+    private val shaderFailed = BooleanArray(ShaderKind.entries.size)
     private var videoProgram: MediaProgram? = null
+    private var videoProgramFailed = false
     private var imageProgram: MediaProgram? = null
+    private var imageProgramFailed = false
     private var blitProgram: BlitProgram? = null
+    private var blitProgramFailed = false
 
     private var width = 1
     private var height = 1
@@ -119,26 +123,42 @@ class AetherSceneRenderer {
         ensureShaderProgram(ShaderKind.AETHER_SANCTUARY)
     }
 
-    private fun ensureShaderProgram(kind: ShaderKind): ShaderProgram {
+    private fun ensureShaderProgram(kind: ShaderKind): ShaderProgram? {
         val idx = kind.ordinal
         shaderPrograms[idx]?.let { return it }
-        val frag = when (kind) {
-            ShaderKind.AETHER_SANCTUARY -> AetherShaders.SANCTUARY_FRAG
-            ShaderKind.GARGANTUA -> AetherMasterShaders.GARGANTUA_FRAG
-            ShaderKind.ASTRAL_MEDUSA -> AetherMasterShaders.MEDUSA_FRAG
-            ShaderKind.SHATTERED_PRISM -> AetherMasterShaders.PRISM_FRAG
-            ShaderKind.NEON_RAIN -> AetherMasterShaders.NEON_RAIN_FRAG
-            ShaderKind.GILDED_KINTSUGI -> AetherMasterShaders.KINTSUGI_FRAG
-            ShaderKind.SILK_AURORA -> AetherShaders.AURORA_FRAG
-            ShaderKind.LIQUID_OBSIDIAN -> AetherShaders.OBSIDIAN_FRAG
+        if (!shaderFailed[idx]) {
+            val frag = when (kind) {
+                ShaderKind.AETHER_SANCTUARY -> AetherShaders.SANCTUARY_FRAG
+                ShaderKind.GARGANTUA -> AetherMasterShaders.GARGANTUA_FRAG
+                ShaderKind.ASTRAL_MEDUSA -> AetherMasterShaders.MEDUSA_FRAG
+                ShaderKind.SHATTERED_PRISM -> AetherMasterShaders.PRISM_FRAG
+                ShaderKind.NEON_RAIN -> AetherMasterShaders.NEON_RAIN_FRAG
+                ShaderKind.GILDED_KINTSUGI -> AetherMasterShaders.KINTSUGI_FRAG
+                ShaderKind.SILK_AURORA -> AetherShaders.AURORA_FRAG
+                ShaderKind.LIQUID_OBSIDIAN -> AetherShaders.OBSIDIAN_FRAG
+            }
+            val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
+            if (id != 0) {
+                return ShaderProgram(id).also { shaderPrograms[idx] = it }
+            }
+            shaderFailed[idx] = true
+            Log.e(TAG, "Shader ${kind.id} failed; falling back to ${ShaderKind.SILK_AURORA.id}")
         }
-        val id = compileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
-        return ShaderProgram(id).also { shaderPrograms[idx] = it }
+        return if (kind != ShaderKind.SILK_AURORA) {
+            ensureShaderProgram(ShaderKind.SILK_AURORA)
+        } else {
+            null
+        }
     }
 
-    private fun ensureBlitProgram(): BlitProgram {
+    private fun ensureBlitProgram(): BlitProgram? {
         blitProgram?.let { return it }
-        val id = compileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.BLIT_FRAG, "blit")
+        if (blitProgramFailed) return null
+        val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.BLIT_FRAG, "blit")
+        if (id == 0) {
+            blitProgramFailed = true
+            return null
+        }
         return BlitProgram(id).also { blitProgram = it }
     }
 
@@ -279,19 +299,21 @@ class AetherSceneRenderer {
             val rw = (width * clamped).roundToInt().coerceAtLeast(16)
             val rh = (height * clamped).roundToInt().coerceAtLeast(16)
             if (ensureFbo(rw, rh)) {
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboId)
-                GLES30.glViewport(0, 0, rw, rh)
-                drawShader(config, timeSec, rw.toFloat(), rh.toFloat(), rippleUniform, rippleCount)
-
-                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-                GLES30.glViewport(0, 0, width, height)
                 val blit = ensureBlitProgram()
-                GLES30.glUseProgram(blit.id)
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexId)
-                GLES30.glUniform1i(blit.uTex, 0)
-                drawQuad()
-                return
+                if (blit != null) {
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboId)
+                    GLES30.glViewport(0, 0, rw, rh)
+                    drawShader(config, timeSec, rw.toFloat(), rh.toFloat(), rippleUniform, rippleCount)
+
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                    GLES30.glViewport(0, 0, width, height)
+                    GLES30.glUseProgram(blit.id)
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, fboTexId)
+                    GLES30.glUniform1i(blit.uTex, 0)
+                    drawQuad()
+                    return
+                }
             }
         }
         GLES30.glViewport(0, 0, width, height)
@@ -330,12 +352,16 @@ class AetherSceneRenderer {
     }
 
     private fun setupVideo(file: File, config: WallpaperConfig) {
-        if (videoProgram == null) {
-            videoProgram = MediaProgram(
-                compileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.VIDEO_FRAG, "video"),
-                isVideo = true
-            )
+        if (videoProgram == null && !videoProgramFailed) {
+            val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.VIDEO_FRAG, "video")
+            if (id != 0) {
+                videoProgram = MediaProgram(id, isVideo = true)
+            } else {
+                videoProgramFailed = true
+                return
+            }
         }
+        if (videoProgram == null) return
         videoWidth = config.mediaWidth.coerceAtLeast(1)
         videoHeight = config.mediaHeight.coerceAtLeast(1)
 
@@ -396,12 +422,16 @@ class AetherSceneRenderer {
     }
 
     private fun setupImage(file: File, tryAnimated: Boolean) {
-        if (imageProgram == null) {
-            imageProgram = MediaProgram(
-                compileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.IMAGE_FRAG, "image"),
-                isVideo = false
-            )
+        if (imageProgram == null && !imageProgramFailed) {
+            val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.IMAGE_FRAG, "image")
+            if (id != 0) {
+                imageProgram = MediaProgram(id, isVideo = false)
+            } else {
+                imageProgramFailed = true
+                return
+            }
         }
+        if (imageProgram == null) return
 
         val source = ImageDecoder.createSource(file)
         val drawable: Drawable = runCatching {
@@ -471,6 +501,11 @@ class AetherSceneRenderer {
         rippleCount: Int
     ) {
         val prog = ensureShaderProgram(config.shaderKind)
+        if (prog == null) {
+            GLES30.glClearColor(bgR, bgG, bgB, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            return
+        }
         GLES30.glUseProgram(prog.id)
         GLES30.glUniform2f(prog.uResolution, resW, resH)
         GLES30.glUniform1f(prog.uTime, timeSec * config.speed)
@@ -624,13 +659,17 @@ class AetherSceneRenderer {
         for (i in shaderPrograms.indices) {
             shaderPrograms[i]?.let { GLES30.glDeleteProgram(it.id) }
             shaderPrograms[i] = null
+            shaderFailed[i] = false
         }
         videoProgram?.let { GLES30.glDeleteProgram(it.id) }
         videoProgram = null
+        videoProgramFailed = false
         imageProgram?.let { GLES30.glDeleteProgram(it.id) }
         imageProgram = null
+        imageProgramFailed = false
         blitProgram?.let { GLES30.glDeleteProgram(it.id) }
         blitProgram = null
+        blitProgramFailed = false
         if (quadVbo != 0) {
             GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
             quadVbo = 0
@@ -641,26 +680,32 @@ class AetherSceneRenderer {
         }
     }
 
-    private fun compileProgram(vertSrc: String, fragSrc: String, tag: String): Int {
-        val vs = compileShader(GLES30.GL_VERTEX_SHADER, vertSrc, "$tag.vert")
-        val fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc, "$tag.frag")
+    private fun tryCompileProgram(vertSrc: String, fragSrc: String, tag: String): Int {
+        val vs = tryCompileShader(GLES30.GL_VERTEX_SHADER, vertSrc, "$tag.vert")
+        if (vs == 0) return 0
+        val fs = tryCompileShader(GLES30.GL_FRAGMENT_SHADER, fragSrc, "$tag.frag")
+        if (fs == 0) {
+            GLES30.glDeleteShader(vs)
+            return 0
+        }
         val prog = GLES30.glCreateProgram()
         GLES30.glAttachShader(prog, vs)
         GLES30.glAttachShader(prog, fs)
         GLES30.glLinkProgram(prog)
         val status = IntArray(1)
         GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
+        GLES30.glDeleteShader(vs)
+        GLES30.glDeleteShader(fs)
         if (status[0] == 0) {
             val info = GLES30.glGetProgramInfoLog(prog)
             GLES30.glDeleteProgram(prog)
-            error("GL link failed ($tag): $info")
+            Log.e(TAG, "GL link failed ($tag): $info")
+            return 0
         }
-        GLES30.glDeleteShader(vs)
-        GLES30.glDeleteShader(fs)
         return prog
     }
 
-    private fun compileShader(type: Int, src: String, name: String): Int {
+    private fun tryCompileShader(type: Int, src: String, name: String): Int {
         val shader = GLES30.glCreateShader(type)
         GLES30.glShaderSource(shader, src)
         GLES30.glCompileShader(shader)
@@ -669,7 +714,8 @@ class AetherSceneRenderer {
         if (status[0] == 0) {
             val info = GLES30.glGetShaderInfoLog(shader)
             GLES30.glDeleteShader(shader)
-            error("GL compile failed ($name): $info")
+            Log.e(TAG, "GL compile failed ($name): $info")
+            return 0
         }
         return shader
     }
