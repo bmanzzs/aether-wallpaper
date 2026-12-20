@@ -219,7 +219,7 @@ class EglRenderThread(
                     wrapClockIfNeeded()
                     synchronized(lock) {
                         if (running && !visible) {
-                            runCatching { lock.wait(1000L) }
+                            runCatching { lock.wait() }
                         }
                     }
                     lastNs = SystemClock.elapsedRealtimeNanos()
@@ -233,7 +233,7 @@ class EglRenderThread(
                     }
                     synchronized(lock) {
                         if (running && pausedForPowerSave && visible) {
-                            runCatching { lock.wait(1000L) }
+                            runCatching { lock.wait() }
                         }
                     }
                     lastNs = SystemClock.elapsedRealtimeNanos()
