@@ -12,16 +12,25 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.os.Build
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
+import android.util.Log
 import android.view.Display
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import com.aether.livewall.data.WallpaperRepository
 import com.aether.livewall.model.AppPreferences
+import com.aether.livewall.model.ScaleMode
+import com.aether.livewall.model.ShaderQuality
 import com.aether.livewall.model.WallpaperConfig
+import com.aether.livewall.model.WallpaperKind
 import com.aether.livewall.render.EglRenderThread
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class AetherWallpaperService : WallpaperService() {
 
@@ -42,6 +51,15 @@ class AetherWallpaperService : WallpaperService() {
             getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
 
         private var renderThread: EglRenderThread? = null
+        private var directPlayer: MediaPlayer? = null
+        private var directVideoPath: String? = null
+        private var directPrepared = false
+        private var directSpeed = 1.0f
+        private var directVideoFailedPath: String? = null
+        private var currentHolder: SurfaceHolder? = null
+        private var logicalWidth = 0
+        private var logicalHeight = 0
+        private var fixedSizeApplied: Pair<Int, Int>? = null
         private var currentConfig: WallpaperConfig = repository.getHomeWallpaper()
         private var currentPrefs: AppPreferences = repository.loadPreferences()
         private var showingLockOnSharedEngine = false
@@ -106,42 +124,40 @@ class AetherWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            stopThread()
+            stopPlayback()
+            currentHolder = holder
             screenOn = powerManager?.isInteractive != false
             showingLockOnSharedEngine = keyguardManager?.isKeyguardLocked == true
-            refreshState()
             val frame = holder.surfaceFrame
-            val w = frame.width().coerceAtLeast(1)
-            val h = frame.height().coerceAtLeast(1)
-            val displayHz = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
-                ?.takeIf { it >= 24f } ?: 60f
-            val thread = EglRenderThread(
-                windowSurface = holder.surface,
-                initialWidth = w,
-                initialHeight = h,
-                initialConfig = currentConfig,
-                initialFps = currentPrefs.frameRateMode.targetFps,
-                initialShaderScale = currentPrefs.shaderQuality.scale,
-                displayRefreshHz = displayHz,
-                frameRateSurface = holder.surface,
-                nameTag = "AetherWallpaperGL"
-            )
-            thread.setVisible(isVisible && screenOn)
-            thread.setPausedForPowerSave(shouldPauseForPowerSave())
-            renderThread = thread
-            applyCurrentThermalCap()
-            thread.start()
+            if (logicalWidth <= 0 || logicalHeight <= 0) {
+                logicalWidth = frame.width().coerceAtLeast(1)
+                logicalHeight = frame.height().coerceAtLeast(1)
+            }
+            refreshState()
             updateSensorRegistration()
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            renderThread?.updateSize(width, height)
+            currentHolder = holder
+            val fixed = fixedSizeApplied
+            if (fixed == null) {
+                logicalWidth = width.coerceAtLeast(1)
+                logicalHeight = height.coerceAtLeast(1)
+            }
+            renderThread?.updateSize(
+                width = width,
+                height = height,
+                logicalWidth = logicalWidth.coerceAtLeast(width),
+                logicalHeight = logicalHeight.coerceAtLeast(height)
+            )
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             unregisterTiltSensor()
-            stopThread()
+            stopPlayback()
+            currentHolder = null
+            fixedSizeApplied = null
             super.onSurfaceDestroyed(holder)
         }
 
@@ -224,12 +240,167 @@ class AetherWallpaperService : WallpaperService() {
             }
         }
 
+        private fun canUseDirectVideo(config: WallpaperConfig, prefs: AppPreferences): Boolean {
+            if (config.kind != WallpaperKind.VIDEO) return false
+            if (config.mediaPath == directVideoFailedPath) return false
+            if (config.dim > 0.001f || config.vignette > 0.001f || config.parallax > 0.001f) return false
+            if (prefs.globalTouchRipples && config.touchRipples) return false
+            if (config.scaleMode != ScaleMode.FILL) return false
+            if (abs(config.zoom - 1.0f) > 0.001f) return false
+            if (abs(config.cropOffsetX - 0.5f) > 0.001f || abs(config.cropOffsetY - 0.5f) > 0.001f) return false
+            val path = config.mediaPath ?: return false
+            return File(path).isFile
+        }
+
+        private fun desiredFixedSize(config: WallpaperConfig, prefs: AppPreferences): Pair<Int, Int>? {
+            if (config.kind != WallpaperKind.SHADER) return null
+            if (prefs.shaderQuality == ShaderQuality.NATIVE) return null
+            if (logicalWidth < 128 || logicalHeight < 128) return null
+            val scale = prefs.shaderQuality.scale
+            val rw = (logicalWidth * scale).roundToInt().coerceAtLeast(64)
+            val rh = (logicalHeight * scale).roundToInt().coerceAtLeast(64)
+            return rw to rh
+        }
+
+        private fun applyFixedSizeIfNeeded(holder: SurfaceHolder): Pair<Int, Int>? {
+            val target = desiredFixedSize(currentConfig, currentPrefs)
+            if (target != fixedSizeApplied) {
+                fixedSizeApplied = target
+                runCatching {
+                    if (target != null) {
+                        holder.setFixedSize(target.first, target.second)
+                    } else {
+                        holder.setSizeFromLayout()
+                    }
+                }.onFailure {
+                    Log.w(TAG, "setFixedSize failed; keeping FBO scaling fallback", it)
+                    fixedSizeApplied = null
+                }
+            }
+            return fixedSizeApplied
+        }
+
+        private fun ensureEngineForCurrentConfig(holder: SurfaceHolder) {
+            if (canUseDirectVideo(currentConfig, currentPrefs)) {
+                stopThread()
+                fixedSizeApplied = null
+                runCatching { holder.setSizeFromLayout() }
+                startOrUpdateDirectVideo(holder)
+                return
+            }
+            stopDirectVideo()
+            val fixed = applyFixedSizeIfNeeded(holder)
+            val existing = renderThread
+            if (existing != null) {
+                existing.updateConfig(currentConfig)
+                existing.updateTargetFps(currentPrefs.frameRateMode.targetFps)
+                existing.updateShaderScale(if (fixed != null) 1.0f else currentPrefs.shaderQuality.scale)
+                return
+            }
+            val w = fixed?.first ?: holder.surfaceFrame.width().coerceAtLeast(1)
+            val h = fixed?.second ?: holder.surfaceFrame.height().coerceAtLeast(1)
+            val displayHz = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
+                ?.takeIf { it >= 24f } ?: 60f
+            val thread = EglRenderThread(
+                windowSurface = holder.surface,
+                initialWidth = w,
+                initialHeight = h,
+                initialConfig = currentConfig,
+                initialFps = currentPrefs.frameRateMode.targetFps,
+                initialShaderScale = if (fixed != null) 1.0f else currentPrefs.shaderQuality.scale,
+                displayRefreshHz = displayHz,
+                frameRateSurface = holder.surface,
+                nameTag = "AetherWallpaperGL"
+            )
+            thread.updateSize(w, h, logicalWidth.coerceAtLeast(w), logicalHeight.coerceAtLeast(h))
+            thread.setVisible(isVisible && screenOn)
+            thread.setPausedForPowerSave(shouldPauseForPowerSave())
+            renderThread = thread
+            applyCurrentThermalCap()
+            thread.start()
+        }
+
+        private fun startOrUpdateDirectVideo(holder: SurfaceHolder) {
+            val path = currentConfig.mediaPath ?: return
+            if (directPlayer != null && directVideoPath == path) {
+                if (directPrepared && abs(currentConfig.speed - directSpeed) > 0.02f) {
+                    directSpeed = currentConfig.speed
+                    runCatching {
+                        val p = directPlayer?.playbackParams ?: return@runCatching
+                        p.speed = directSpeed.coerceIn(0.25f, 2.0f)
+                        directPlayer?.playbackParams = p
+                    }
+                }
+                syncDirectVideoPlayback()
+                return
+            }
+            stopDirectVideo()
+            directVideoPath = path
+            directSpeed = currentConfig.speed
+            runCatching {
+                val mp = MediaPlayer()
+                mp.setDataSource(path)
+                mp.setSurface(holder.surface)
+                mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
+                mp.isLooping = true
+                mp.setVolume(0f, 0f)
+                mp.setOnErrorListener { _, what, extra ->
+                    Log.w(TAG, "Direct video MediaPlayer error what=$what extra=$extra")
+                    stopDirectVideo()
+                    true
+                }
+                mp.prepare()
+                runCatching {
+                    val params: PlaybackParams = mp.playbackParams
+                    params.speed = directSpeed.coerceIn(0.25f, 2.0f)
+                    mp.playbackParams = params
+                }
+                directPlayer = mp
+                directPrepared = true
+                syncDirectVideoPlayback()
+            }.onFailure { err ->
+                Log.w(TAG, "Direct video fast path failed; falling back to GL", err)
+                directVideoFailedPath = path
+                stopDirectVideo()
+                ensureEngineForCurrentConfig(holder)
+            }
+        }
+
+        private fun syncDirectVideoPlayback() {
+            val mp = directPlayer ?: return
+            if (!directPrepared) return
+            val shouldPlay = isVisible && screenOn && !shouldPauseForPowerSave()
+            runCatching {
+                if (shouldPlay && !mp.isPlaying) mp.start()
+                else if (!shouldPlay && mp.isPlaying) mp.pause()
+            }
+        }
+
+        private fun stopDirectVideo() {
+            directPrepared = false
+            directVideoPath = null
+            runCatching { directPlayer?.stop() }
+            runCatching { directPlayer?.setSurface(null) }
+            runCatching { directPlayer?.release() }
+            directPlayer = null
+        }
+
+        private fun stopPlayback() {
+            stopDirectVideo()
+            stopThread()
+        }
+
         private fun refreshState() {
             currentPrefs = repository.loadPreferences()
             currentConfig = resolveTargetConfig()
-            renderThread?.updateConfig(currentConfig)
-            renderThread?.updateTargetFps(currentPrefs.frameRateMode.targetFps)
-            renderThread?.updateShaderScale(currentPrefs.shaderQuality.scale)
+            val holder = currentHolder
+            if (holder != null && holder.surface.isValid) {
+                ensureEngineForCurrentConfig(holder)
+            } else {
+                renderThread?.updateConfig(currentConfig)
+                renderThread?.updateTargetFps(currentPrefs.frameRateMode.targetFps)
+                renderThread?.updateShaderScale(currentPrefs.shaderQuality.scale)
+            }
         }
 
         private fun shouldPauseForPowerSave(): Boolean =
@@ -237,6 +408,7 @@ class AetherWallpaperService : WallpaperService() {
 
         private fun applyPowerSaveState() {
             renderThread?.setPausedForPowerSave(shouldPauseForPowerSave())
+            syncDirectVideoPlayback()
         }
 
         private fun applyCurrentThermalCap() {
@@ -277,6 +449,7 @@ class AetherWallpaperService : WallpaperService() {
 
         private fun updateVisibilityAndSensors() {
             renderThread?.setVisible(isVisible && screenOn)
+            syncDirectVideoPlayback()
             updateSensorRegistration()
         }
 
@@ -325,8 +498,12 @@ class AetherWallpaperService : WallpaperService() {
                 receiverRegistered = false
             }
             repository.prefs.unregisterOnSharedPreferenceChangeListener(this)
-            stopThread()
+            stopPlayback()
             super.onDestroy()
         }
+    }
+
+    companion object {
+        private const val TAG = "AetherWallpaperService"
     }
 }
