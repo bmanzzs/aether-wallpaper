@@ -5,9 +5,12 @@ import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import com.aether.livewall.model.WallpaperConfig
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -23,7 +26,10 @@ class EglRenderThread(
     private val initialConfig: WallpaperConfig,
     private val initialFps: Int = 60,
     private val initialShaderScale: Float = 0.75f,
-    private val nameTag: String = "AetherGL"
+    private val displayRefreshHz: Float = 60f,
+    private val frameRateSurface: Surface? = windowSurface as? Surface,
+    private val nameTag: String = "AetherGL",
+    private val onStopped: (() -> Unit)? = null
 ) : Thread(nameTag) {
 
     @Volatile
@@ -39,10 +45,19 @@ class EglRenderThread(
     private var shaderScale: Float = initialShaderScale.coerceIn(0.45f, 1.0f)
 
     @Volatile
+    private var lastVotedFps: Float = -1f
+
+    @Volatile
     private var surfaceWidth: Int = initialWidth.coerceAtLeast(1)
 
     @Volatile
     private var surfaceHeight: Int = initialHeight.coerceAtLeast(1)
+
+    @Volatile
+    private var viewWidth: Int = initialWidth.coerceAtLeast(1)
+
+    @Volatile
+    private var viewHeight: Int = initialHeight.coerceAtLeast(1)
 
     @Volatile
     private var visible: Boolean = true
@@ -102,9 +117,11 @@ class EglRenderThread(
         wake()
     }
 
-    fun updateSize(width: Int, height: Int) {
+    fun updateSize(width: Int, height: Int, logicalWidth: Int = width, logicalHeight: Int = height) {
         surfaceWidth = width.coerceAtLeast(1)
         surfaceHeight = height.coerceAtLeast(1)
+        viewWidth = logicalWidth.coerceAtLeast(1)
+        viewHeight = logicalHeight.coerceAtLeast(1)
         sizeChanged = true
         wake()
     }
@@ -129,8 +146,8 @@ class EglRenderThread(
     }
 
     fun addRipple(screenX: Float, screenY: Float, strength: Float = 1.0f) {
-        val w = surfaceWidth.toFloat().coerceAtLeast(1f)
-        val h = surfaceHeight.toFloat().coerceAtLeast(1f)
+        val w = viewWidth.toFloat().coerceAtLeast(1f)
+        val h = viewHeight.toFloat().coerceAtLeast(1f)
         val minDim = min(w, h)
         val nx = (screenX / w - 0.5f) * (w / minDim)
         val ny = (1f - screenY / h - 0.5f) * (h / minDim)
@@ -148,6 +165,31 @@ class EglRenderThread(
     fun requestStop() {
         running = false
         wake()
+    }
+
+    private fun applySurfaceFrameRate(fps: Float) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val surf = frameRateSurface ?: return
+        if (!surf.isValid) return
+        if (abs(fps - lastVotedFps) < 0.1f) return
+        lastVotedFps = fps
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surf.setFrameRate(
+                    fps,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                surf.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+        }
+    }
+
+    private fun desiredVoteFps(): Float {
+        if (!visible || pausedForPowerSave) return 0f
+        return min(targetFps, thermalCapFps).toFloat()
     }
 
     private fun wake() {
@@ -206,6 +248,7 @@ class EglRenderThread(
             EGL14.eglSwapInterval(eglDisplay, 1)
             renderer.initGl()
             renderer.setSize(surfaceWidth, surfaceHeight)
+            applySurfaceFrameRate(desiredVoteFps())
             var lastNs = SystemClock.elapsedRealtimeNanos()
             var mediaPaused = false
             var drewStaticOnce = false
@@ -216,6 +259,7 @@ class EglRenderThread(
                         renderer.pauseMedia()
                         mediaPaused = true
                     }
+                    applySurfaceFrameRate(0f)
                     wrapClockIfNeeded()
                     synchronized(lock) {
                         if (running && !visible) {
@@ -231,6 +275,7 @@ class EglRenderThread(
                         renderer.pauseMedia()
                         mediaPaused = true
                     }
+                    applySurfaceFrameRate(0f)
                     synchronized(lock) {
                         if (running && pausedForPowerSave && visible) {
                             runCatching { lock.wait() }
@@ -239,6 +284,8 @@ class EglRenderThread(
                     lastNs = SystemClock.elapsedRealtimeNanos()
                     continue
                 }
+
+                applySurfaceFrameRate(desiredVoteFps())
 
                 if (mediaPaused) {
                     renderer.resumeMedia()
@@ -306,8 +353,10 @@ class EglRenderThread(
         } catch (t: Throwable) {
             Log.e(TAG, "Render loop crashed ($nameTag)", t)
         } finally {
+            runCatching { applySurfaceFrameRate(0f) }
             runCatching { renderer.release() }
             releaseEgl()
+            runCatching { onStopped?.invoke() }
         }
     }
 

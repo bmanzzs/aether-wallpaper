@@ -11,9 +11,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
+import android.view.Display
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import com.aether.livewall.data.WallpaperRepository
@@ -36,6 +38,8 @@ class AetherWallpaperService : WallpaperService() {
             getSystemService(Context.POWER_SERVICE) as? PowerManager
         private val keyguardManager =
             getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        private val displayManager =
+            getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
 
         private var renderThread: EglRenderThread? = null
         private var currentConfig: WallpaperConfig = repository.getHomeWallpaper()
@@ -109,6 +113,8 @@ class AetherWallpaperService : WallpaperService() {
             val frame = holder.surfaceFrame
             val w = frame.width().coerceAtLeast(1)
             val h = frame.height().coerceAtLeast(1)
+            val displayHz = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
+                ?.takeIf { it >= 24f } ?: 60f
             val thread = EglRenderThread(
                 windowSurface = holder.surface,
                 initialWidth = w,
@@ -116,6 +122,8 @@ class AetherWallpaperService : WallpaperService() {
                 initialConfig = currentConfig,
                 initialFps = currentPrefs.frameRateMode.targetFps,
                 initialShaderScale = currentPrefs.shaderQuality.scale,
+                displayRefreshHz = displayHz,
+                frameRateSurface = holder.surface,
                 nameTag = "AetherWallpaperGL"
             )
             thread.setVisible(isVisible && screenOn)

@@ -2,7 +2,9 @@ package com.aether.livewall.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -145,14 +147,21 @@ fun LiveWallpaperSurface(
                         width: Int,
                         height: Int
                     ) {
+                        val windowSurface = Surface(surface)
+                        val displayHz = if (Build.VERSION.SDK_INT >= 30) {
+                            runCatching { context.display?.refreshRate }.getOrNull()
+                        } else null
                         val thread = EglRenderThread(
-                            windowSurface = surface,
+                            windowSurface = windowSurface,
                             initialWidth = width,
                             initialHeight = height,
                             initialConfig = latestConfig,
                             initialFps = latestFps,
                             initialShaderScale = latestScale,
-                            nameTag = "AetherPreviewGL"
+                            displayRefreshHz = displayHz?.takeIf { it >= 24f } ?: 60f,
+                            frameRateSurface = windowSurface,
+                            nameTag = "AetherPreviewGL",
+                            onStopped = { runCatching { windowSurface.release() } }
                         )
                         thread.setSwipeOffset(latestSwipe)
                         thread.start()
