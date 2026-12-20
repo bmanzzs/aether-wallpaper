@@ -24,13 +24,11 @@ import android.view.SurfaceHolder
 import com.aether.livewall.data.WallpaperRepository
 import com.aether.livewall.model.AppPreferences
 import com.aether.livewall.model.ScaleMode
-import com.aether.livewall.model.ShaderQuality
 import com.aether.livewall.model.WallpaperConfig
 import com.aether.livewall.model.WallpaperKind
 import com.aether.livewall.render.EglRenderThread
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class AetherWallpaperService : WallpaperService() {
 
@@ -57,9 +55,6 @@ class AetherWallpaperService : WallpaperService() {
         private var directSpeed = 1.0f
         private var directVideoFailedPath: String? = null
         private var currentHolder: SurfaceHolder? = null
-        private var logicalWidth = 0
-        private var logicalHeight = 0
-        private var fixedSizeApplied: Pair<Int, Int>? = null
         private var currentConfig: WallpaperConfig = repository.getHomeWallpaper()
         private var currentPrefs: AppPreferences = repository.loadPreferences()
         private var showingLockOnSharedEngine = false
@@ -128,11 +123,6 @@ class AetherWallpaperService : WallpaperService() {
             currentHolder = holder
             screenOn = powerManager?.isInteractive != false
             showingLockOnSharedEngine = keyguardManager?.isKeyguardLocked == true
-            val frame = holder.surfaceFrame
-            if (logicalWidth <= 0 || logicalHeight <= 0) {
-                logicalWidth = frame.width().coerceAtLeast(1)
-                logicalHeight = frame.height().coerceAtLeast(1)
-            }
             refreshState()
             updateSensorRegistration()
         }
@@ -140,24 +130,13 @@ class AetherWallpaperService : WallpaperService() {
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             currentHolder = holder
-            val fixed = fixedSizeApplied
-            if (fixed == null) {
-                logicalWidth = width.coerceAtLeast(1)
-                logicalHeight = height.coerceAtLeast(1)
-            }
-            renderThread?.updateSize(
-                width = width,
-                height = height,
-                logicalWidth = logicalWidth.coerceAtLeast(width),
-                logicalHeight = logicalHeight.coerceAtLeast(height)
-            )
+            renderThread?.updateSize(width, height)
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             unregisterTiltSensor()
             stopPlayback()
             currentHolder = null
-            fixedSizeApplied = null
             super.onSurfaceDestroyed(holder)
         }
 
@@ -252,53 +231,22 @@ class AetherWallpaperService : WallpaperService() {
             return File(path).isFile
         }
 
-        private fun desiredFixedSize(config: WallpaperConfig, prefs: AppPreferences): Pair<Int, Int>? {
-            if (config.kind != WallpaperKind.SHADER) return null
-            if (prefs.shaderQuality == ShaderQuality.NATIVE) return null
-            if (logicalWidth < 128 || logicalHeight < 128) return null
-            val scale = prefs.shaderQuality.scale
-            val rw = (logicalWidth * scale).roundToInt().coerceAtLeast(64)
-            val rh = (logicalHeight * scale).roundToInt().coerceAtLeast(64)
-            return rw to rh
-        }
-
-        private fun applyFixedSizeIfNeeded(holder: SurfaceHolder): Pair<Int, Int>? {
-            val target = desiredFixedSize(currentConfig, currentPrefs)
-            if (target != fixedSizeApplied) {
-                fixedSizeApplied = target
-                runCatching {
-                    if (target != null) {
-                        holder.setFixedSize(target.first, target.second)
-                    } else {
-                        holder.setSizeFromLayout()
-                    }
-                }.onFailure {
-                    Log.w(TAG, "setFixedSize failed; keeping FBO scaling fallback", it)
-                    fixedSizeApplied = null
-                }
-            }
-            return fixedSizeApplied
-        }
-
         private fun ensureEngineForCurrentConfig(holder: SurfaceHolder) {
             if (canUseDirectVideo(currentConfig, currentPrefs)) {
                 stopThread()
-                fixedSizeApplied = null
-                runCatching { holder.setSizeFromLayout() }
                 startOrUpdateDirectVideo(holder)
                 return
             }
             stopDirectVideo()
-            val fixed = applyFixedSizeIfNeeded(holder)
             val existing = renderThread
             if (existing != null) {
                 existing.updateConfig(currentConfig)
                 existing.updateTargetFps(currentPrefs.frameRateMode.targetFps)
-                existing.updateShaderScale(if (fixed != null) 1.0f else currentPrefs.shaderQuality.scale)
+                existing.updateShaderScale(currentPrefs.shaderQuality.scale)
                 return
             }
-            val w = fixed?.first ?: holder.surfaceFrame.width().coerceAtLeast(1)
-            val h = fixed?.second ?: holder.surfaceFrame.height().coerceAtLeast(1)
+            val w = holder.surfaceFrame.width().coerceAtLeast(1)
+            val h = holder.surfaceFrame.height().coerceAtLeast(1)
             val displayHz = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
                 ?.takeIf { it >= 24f } ?: 60f
             val thread = EglRenderThread(
@@ -307,12 +255,11 @@ class AetherWallpaperService : WallpaperService() {
                 initialHeight = h,
                 initialConfig = currentConfig,
                 initialFps = currentPrefs.frameRateMode.targetFps,
-                initialShaderScale = if (fixed != null) 1.0f else currentPrefs.shaderQuality.scale,
+                initialShaderScale = currentPrefs.shaderQuality.scale,
                 displayRefreshHz = displayHz,
                 frameRateSurface = holder.surface,
                 nameTag = "AetherWallpaperGL"
             )
-            thread.updateSize(w, h, logicalWidth.coerceAtLeast(w), logicalHeight.coerceAtLeast(h))
             thread.setVisible(isVisible && screenOn)
             thread.setPausedForPowerSave(shouldPauseForPowerSave())
             renderThread = thread
