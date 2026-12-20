@@ -420,7 +420,13 @@ class EglRenderThread(
                 }
             }
 
-            if (!pausedForPowerSave && visible) {
+            val needsNext = renderer.needsAnotherFrame(
+                config = config,
+                targetParallaxX = parX,
+                targetParallaxY = parY,
+                hasRipples = rippleCount > 0 || hasActiveRipples()
+            )
+            if (!pausedForPowerSave && visible && needsNext) {
                 scheduleNextFrame()
             }
         }
@@ -447,6 +453,10 @@ class EglRenderThread(
 
         try {
             EGL14.eglSwapInterval(eglDisplay, 1)
+            renderer.setCallbackHandler(handler) {
+                contentDirty = true
+                wake()
+            }
             renderer.initGl()
             renderer.setSize(surfaceWidth, surfaceHeight)
             applySurfaceFrameRate(desiredVoteFps())

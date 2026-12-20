@@ -13,7 +13,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import android.opengl.Matrix
-import android.os.SystemClock
+import android.os.Handler
 import android.util.Log
 import android.view.Surface
 import com.aether.livewall.model.PalettePreset
@@ -25,6 +25,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -86,11 +87,55 @@ class AetherSceneRenderer {
     private var animatedDrawable: AnimatedImageDrawable? = null
     private var animatedBitmap: Bitmap? = null
     private var animatedCanvas: Canvas? = null
-    private var lastAnimDrawMs = 0L
+    @Volatile
+    private var animDirty = false
+    private var callbackHandler: Handler? = null
+    private var onContentDirty: (() -> Unit)? = null
+
+    private val animCallback = object : Drawable.Callback {
+        override fun invalidateDrawable(who: Drawable) {
+            animDirty = true
+            onContentDirty?.invoke()
+        }
+
+        override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+            callbackHandler?.postAtTime(what, who, `when`)
+        }
+
+        override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+            callbackHandler?.removeCallbacks(what, who)
+        }
+    }
 
     // Smooth parallax
     private var smoothParallaxX = 0f
     private var smoothParallaxY = 0f
+
+    fun setCallbackHandler(handler: Handler, onDirty: () -> Unit) {
+        callbackHandler = handler
+        onContentDirty = onDirty
+    }
+
+    /**
+     * Returns false when a video or animated image has no new frame, no active ripples,
+     * and parallax has settled, allowing the Choreographer loop to sleep until the next frame.
+     */
+    fun needsAnotherFrame(
+        config: WallpaperConfig,
+        targetParallaxX: Float,
+        targetParallaxY: Float,
+        hasRipples: Boolean
+    ): Boolean {
+        if (hasRipples) return true
+        val parallaxMoving = abs(smoothParallaxX - targetParallaxX) > 0.002f ||
+            abs(smoothParallaxY - targetParallaxY) > 0.002f
+        if (parallaxMoving) return true
+        return when (config.kind) {
+            WallpaperKind.SHADER, WallpaperKind.PHOTO -> true
+            WallpaperKind.VIDEO -> frameAvailable || !videoPrepared
+            WallpaperKind.ANIMATED_IMAGE -> animDirty || animatedDrawable == null
+        }
+    }
 
     fun initGl() {
         val verts = floatArrayOf(
@@ -374,7 +419,10 @@ class AetherSceneRenderer {
         GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
 
         val st = SurfaceTexture(oesTextureId)
-        st.setOnFrameAvailableListener { frameAvailable = true }
+        st.setOnFrameAvailableListener({
+            frameAvailable = true
+            onContentDirty?.invoke()
+        }, callbackHandler)
         val surf = Surface(st)
         videoSurfaceTexture = st
         videoSurface = surf
@@ -432,13 +480,13 @@ class AetherSceneRenderer {
         }
         if (imageProgram == null) return
 
+        val displayMax = maxOf(width, height).coerceIn(256, 1440)
         val source = ImageDecoder.createSource(file)
         val drawable: Drawable = runCatching {
             ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                val maxSide = 1600
                 val longest = maxOf(info.size.width, info.size.height)
-                if (longest > maxSide) {
-                    val scale = maxSide.toFloat() / longest
+                if (longest > displayMax) {
+                    val scale = displayMax.toFloat() / longest
                     decoder.setTargetSize(
                         (info.size.width * scale).toInt().coerceAtLeast(1),
                         (info.size.height * scale).toInt().coerceAtLeast(1)
@@ -450,11 +498,19 @@ class AetherSceneRenderer {
 
         val bmp: Bitmap
         if (tryAnimated && drawable is AnimatedImageDrawable) {
-            val w = drawable.intrinsicWidth.coerceIn(1, 1440)
-            val h = drawable.intrinsicHeight.coerceIn(1, 1440)
+            val iw = drawable.intrinsicWidth.coerceAtLeast(1)
+            val ih = drawable.intrinsicHeight.coerceAtLeast(1)
+            val fitScale = minOf(
+                1f,
+                width.coerceAtLeast(1).toFloat() / iw,
+                height.coerceAtLeast(1).toFloat() / ih
+            )
+            // Keep at least a readable resolution for tiny thumbnails while never exceeding display size.
+            val w = (iw * fitScale).roundToInt().coerceIn(1, displayMax)
+            val h = (ih * fitScale).roundToInt().coerceIn(1, displayMax)
             drawable.setBounds(0, 0, w, h)
             drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-            drawable.start()
+            drawable.callback = animCallback
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             canvas.drawColor(Color.BLACK)
@@ -462,10 +518,11 @@ class AetherSceneRenderer {
             animatedDrawable = drawable
             animatedBitmap = bmp
             animatedCanvas = canvas
-            lastAnimDrawMs = SystemClock.uptimeMillis()
+            animDirty = false
+            drawable.start()
         } else {
-            val w = drawable.intrinsicWidth.coerceIn(1, 1600)
-            val h = drawable.intrinsicHeight.coerceIn(1, 1600)
+            val w = drawable.intrinsicWidth.coerceIn(1, displayMax)
+            val h = drawable.intrinsicHeight.coerceIn(1, displayMax)
             drawable.setBounds(0, 0, w, h)
             bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
@@ -582,16 +639,12 @@ class AetherSceneRenderer {
         val anim = animatedDrawable
         val bmp = animatedBitmap
         val canvas = animatedCanvas
-        if (anim != null && bmp != null && canvas != null) {
-            val now = SystemClock.uptimeMillis()
-            val minStepMs = (33f / config.speed.coerceIn(0.25f, 2.5f)).toLong().coerceAtLeast(16L)
-            if (now - lastAnimDrawMs >= minStepMs) {
-                lastAnimDrawMs = now
-                canvas.drawColor(Color.BLACK)
-                anim.draw(canvas)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, imageTextureId)
-                GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
-            }
+        if (anim != null && bmp != null && canvas != null && animDirty) {
+            animDirty = false
+            canvas.drawColor(Color.BLACK)
+            anim.draw(canvas)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, imageTextureId)
+            GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bmp)
         }
         GLES30.glViewport(0, 0, width, height)
         GLES30.glUseProgram(prog.id)
@@ -639,8 +692,13 @@ class AetherSceneRenderer {
             GLES30.glDeleteTextures(1, intArrayOf(oesTextureId), 0)
             oesTextureId = 0
         }
-        runCatching { animatedDrawable?.stop() }
+        animatedDrawable?.let { d ->
+            runCatching { d.stop() }
+            d.callback = null
+            callbackHandler?.removeCallbacksAndMessages(d)
+        }
         animatedDrawable = null
+        animDirty = false
         animatedCanvas = null
         animatedBitmap?.recycle()
         animatedBitmap = null
