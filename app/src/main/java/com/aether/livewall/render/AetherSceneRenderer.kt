@@ -180,6 +180,11 @@ class AetherSceneRenderer {
                 ShaderKind.GILDED_KINTSUGI -> AetherMasterShaders.KINTSUGI_FRAG
                 ShaderKind.SILK_AURORA -> AetherShaders.AURORA_FRAG
                 ShaderKind.LIQUID_OBSIDIAN -> AetherShaders.OBSIDIAN_FRAG
+                ShaderKind.MIRROR_PINES -> NatureShaders.MIRROR_PINES_FRAG
+                ShaderKind.GLASSWING -> NatureShaders.GLASSWING_FRAG
+                ShaderKind.EMBER_LOTUS -> NatureShaders.EMBER_LOTUS_FRAG
+                ShaderKind.KOI_CURRENT -> NatureShaders.KOI_CURRENT_FRAG
+                ShaderKind.GLOWCAP_GROVE -> NatureShaders.GLOWCAP_GROVE_FRAG
             }
             val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
             if (id != 0) {

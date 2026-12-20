@@ -437,7 +437,7 @@ fun PreviewEditorScreen(
 
                                     Spacer(Modifier.height(2.dp))
 
-                                    // Shader engine switcher (scrollable across all 8 engines)
+                                    // Scrollable shader engine switcher
                                     Text("Canvas engine", color = AetherColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),

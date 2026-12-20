@@ -80,6 +80,51 @@ enum class ShaderKind(
         isComplexShowcase = false,
         tierLabel = "MINIMAL MOTION",
         defaultPaletteId = "titanium"
+    ),
+    MIRROR_PINES(
+        id = "mirror_pines",
+        defaultTitle = "Mirror Pines",
+        shortLabel = "Pines",
+        subtitle = "Moonlit ridges mirrored in a rippling alpine lake",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "alpine"
+    ),
+    GLASSWING(
+        id = "glasswing",
+        defaultTitle = "Glasswing",
+        shortLabel = "Glasswing",
+        subtitle = "A butterfly with stained-glass wings in a shower of light",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "morpho"
+    ),
+    EMBER_LOTUS(
+        id = "ember_lotus",
+        defaultTitle = "Ember Lotus",
+        shortLabel = "Lotus",
+        subtitle = "Silk petals unfold in slow waves around a golden heart",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "peony"
+    ),
+    KOI_CURRENT(
+        id = "koi_current",
+        defaultTitle = "Koi Current",
+        shortLabel = "Koi",
+        subtitle = "Two koi circle beneath sunlit ripples and lily pads",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "lagoon"
+    ),
+    GLOWCAP_GROVE(
+        id = "glowcap_grove",
+        defaultTitle = "Glowcap Grove",
+        shortLabel = "Glowcaps",
+        subtitle = "Lantern mushrooms and drifting golden spores",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "foxfire"
     );
 
     companion object {
@@ -226,6 +271,46 @@ data class PalettePreset(
                 primaryHex = 0xFFF472B6L,
                 secondaryHex = 0xFF7B85FCL,
                 accentHex = 0xFFFCD3B5L
+            ),
+            PalettePreset(
+                id = "alpine",
+                name = "Alpine",
+                backgroundHex = 0xFF01050EL,
+                primaryHex = 0xFF4DE4CBL,
+                secondaryHex = 0xFF3659CDL,
+                accentHex = 0xFFFFC579L
+            ),
+            PalettePreset(
+                id = "morpho",
+                name = "Morpho",
+                backgroundHex = 0xFF020315L,
+                primaryHex = 0xFF26DDFBL,
+                secondaryHex = 0xFF5F38FFL,
+                accentHex = 0xFFFFD698L
+            ),
+            PalettePreset(
+                id = "peony",
+                name = "Peony",
+                backgroundHex = 0xFF0D020DL,
+                primaryHex = 0xFFFF426FL,
+                secondaryHex = 0xFF9031DCL,
+                accentHex = 0xFFFFB63CL
+            ),
+            PalettePreset(
+                id = "lagoon",
+                name = "Lagoon",
+                backgroundHex = 0xFF010A0CL,
+                primaryHex = 0xFFFF501DL,
+                secondaryHex = 0xFF17C5BCL,
+                accentHex = 0xFFFFE4B1L
+            ),
+            PalettePreset(
+                id = "foxfire",
+                name = "Foxfire",
+                backgroundHex = 0xFF030909L,
+                primaryHex = 0xFFFFA442L,
+                secondaryHex = 0xFF14C38AL,
+                accentHex = 0xFFFFF286L
             )
         )
 
@@ -300,6 +385,17 @@ object BuiltInWallpapers {
     const val KINTSUGI_ID = "builtin_gilded_kintsugi"
     const val AURORA_ID = "builtin_silk_aurora"
     const val OBSIDIAN_ID = "builtin_liquid_obsidian"
+
+    private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
+        id = "builtin_${shader.id}",
+        title = shader.defaultTitle,
+        subtitle = shader.subtitle,
+        builtIn = true,
+        shaderKind = shader,
+        paletteId = shader.defaultPaletteId,
+        dim = 0.04f,
+        parallax = 0.8f
+    )
 
     val ALL: List<WallpaperConfig> = listOf(
         WallpaperConfig(
@@ -421,6 +517,11 @@ object BuiltInWallpapers {
             vignette = 0.28f,
             parallax = 0.7f,
             touchRipples = true
-        )
+        ),
+        naturePreset(ShaderKind.MIRROR_PINES),
+        naturePreset(ShaderKind.GLASSWING),
+        naturePreset(ShaderKind.EMBER_LOTUS),
+        naturePreset(ShaderKind.KOI_CURRENT),
+        naturePreset(ShaderKind.GLOWCAP_GROVE)
     )
 }

@@ -3,7 +3,7 @@ package com.aether.livewall.render
 /**
  * Five gallery-grade procedural OpenGL ES 3.0 shaders crafted for QHD+ AMOLED displays.
  * Each reuses [AetherShaders.COMMON_HEADER] helpers (FBM noise, ACES tone mapping, parallax,
- * touch shockwave ripples, OLED dithering) so every palette and slider works across all 8 engines.
+ * touch shockwave ripples, OLED dithering) so every palette and slider works across engines.
  */
 object AetherMasterShaders {
 

@@ -18,22 +18,30 @@ import org.junit.Test
 class AetherModelsTest {
 
     @Test
-    fun builtInCollectionHasSixFlagshipAndTwoSimple() {
-        assertEquals(8, BuiltInWallpapers.ALL.size)
+    fun builtInCollectionCoversAllEnginesAndResolvesSavedIds() {
+        assertEquals(13, BuiltInWallpapers.ALL.size)
         val complex = BuiltInWallpapers.ALL.count { it.shaderKind.isComplexShowcase }
         val simple = BuiltInWallpapers.ALL.count { !it.shaderKind.isComplexShowcase }
-        assertEquals(6, complex)
+        assertEquals(11, complex)
         assertEquals(2, simple)
         assertEquals(
             BuiltInWallpapers.ALL.size,
             BuiltInWallpapers.ALL.map { it.id }.toSet().size
         )
-        assertEquals(ShaderKind.entries.size, BuiltInWallpapers.ALL.map { it.shaderKind }.toSet().size)
+        assertEquals(ShaderKind.entries.toSet(), BuiltInWallpapers.ALL.map { it.shaderKind }.toSet())
+        for (preset in BuiltInWallpapers.ALL) {
+            assertTrue(preset.builtIn)
+            assertEquals(WallpaperKind.SHADER, preset.kind)
+            assertEquals("builtin_${preset.shaderKind.id}", preset.id)
+            assertEquals(preset.shaderKind, ShaderKind.fromId(preset.shaderKind.id))
+            assertEquals(preset.shaderKind.defaultPaletteId, preset.paletteId)
+            assertEquals(preset.paletteId, PalettePreset.byId(preset.paletteId).id)
+        }
     }
 
     @Test
     fun allPalettesHaveNormalizedRgbAndUniqueIds() {
-        assertTrue(PalettePreset.ALL.size >= 10)
+        assertTrue(PalettePreset.ALL.size >= 15)
         assertEquals(PalettePreset.ALL.size, PalettePreset.ALL.map { it.id }.toSet().size)
         PalettePreset.ALL.forEach { palette ->
             listOf(
