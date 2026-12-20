@@ -262,6 +262,7 @@ private fun AetherApp(
                     targetFps = prefs.frameRateMode.targetFps,
                     shaderScale = prefs.shaderQuality.scale,
                     ripplesEnabled = prefs.globalTouchRipples,
+                    previewActive = editorSession == null,
                     showGrid = showAllGrid,
                     onShowGridChange = { showAllGrid = it },
                     onSelect = { selectedId = it.id },

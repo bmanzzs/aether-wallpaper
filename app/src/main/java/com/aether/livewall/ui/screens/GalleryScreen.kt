@@ -37,9 +37,6 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -79,6 +76,7 @@ fun GalleryScreen(
     targetFps: Int,
     shaderScale: Float,
     ripplesEnabled: Boolean,
+    previewActive: Boolean = true,
     showGrid: Boolean,
     onShowGridChange: (Boolean) -> Unit,
     onSelect: (WallpaperConfig) -> Unit,
@@ -94,14 +92,16 @@ fun GalleryScreen(
     val allItems = builtIns + customs
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Full-bleed live animated wallpaper behind everything. Tap anywhere to send a ripple!
-        LiveWallpaperSurface(
-            config = selected,
-            targetFps = targetFps,
-            shaderScale = shaderScale,
-            interactiveRipples = ripplesEnabled,
-            modifier = Modifier.fillMaxSize()
-        )
+        // Pause/remove the gallery surface while the full-screen editor is open so two shaders never run at once.
+        if (previewActive && !showGrid) {
+            LiveWallpaperSurface(
+                config = selected,
+                targetFps = targetFps,
+                shaderScale = shaderScale,
+                interactiveRipples = ripplesEnabled,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Subtle scrims keep top header and bottom card deck crisp and readable
         Box(

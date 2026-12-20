@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -71,6 +72,7 @@ import com.aether.livewall.model.WallpaperConfig
 import com.aether.livewall.render.EglRenderThread
 import com.aether.livewall.render.ThumbnailRenderer
 import com.aether.livewall.ui.theme.AetherColors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -112,9 +114,9 @@ fun LiveWallpaperSurface(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            // Stop asynchronously without blocking the main thread.
+            // Keep renderThread referenced until onSurfaceTextureDestroyed hands off SurfaceTexture release.
             renderThread?.requestStop()
-            renderThread?.let { runCatching { it.join(600L) } }
-            renderThread = null
         }
     }
 
@@ -142,12 +144,18 @@ fun LiveWallpaperSurface(
             TextureView(context).apply {
                 isOpaque = true
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    private var activeThread: EglRenderThread? = null
+                    private var stoppedFlag: AtomicBoolean? = null
+                    private var releaseTextureInCallback: AtomicBoolean? = null
+
                     override fun onSurfaceTextureAvailable(
                         surface: SurfaceTexture,
                         width: Int,
                         height: Int
                     ) {
                         val windowSurface = Surface(surface)
+                        val stopped = AtomicBoolean(false)
+                        val releaseTex = AtomicBoolean(false)
                         val displayHz = if (Build.VERSION.SDK_INT >= 30) {
                             runCatching { context.display?.refreshRate }.getOrNull()
                         } else null
@@ -161,8 +169,17 @@ fun LiveWallpaperSurface(
                             displayRefreshHz = displayHz?.takeIf { it >= 24f } ?: 60f,
                             frameRateSurface = windowSurface,
                             nameTag = "AetherPreviewGL",
-                            onStopped = { runCatching { windowSurface.release() } }
+                            onStopped = {
+                                runCatching { windowSurface.release() }
+                                stopped.set(true)
+                                if (releaseTex.get()) {
+                                    runCatching { surface.release() }
+                                }
+                            }
                         )
+                        activeThread = thread
+                        stoppedFlag = stopped
+                        releaseTextureInCallback = releaseTex
                         thread.setSwipeOffset(latestSwipe)
                         thread.start()
                         renderThread = thread
@@ -173,14 +190,27 @@ fun LiveWallpaperSurface(
                         width: Int,
                         height: Int
                     ) {
-                        renderThread?.updateSize(width, height)
+                        activeThread?.updateSize(width, height)
                     }
 
                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                        renderThread?.requestStop()
-                        renderThread?.let { runCatching { it.join(600L) } }
+                        val t = activeThread
+                        val stopped = stoppedFlag
+                        val releaseTex = releaseTextureInCallback
+                        activeThread = null
+                        stoppedFlag = null
+                        releaseTextureInCallback = null
                         renderThread = null
-                        return true
+                        if (t == null || stopped == null || releaseTex == null) return true
+                        releaseTex.set(true)
+                        t.requestStop()
+                        // If the GL thread already finished before this callback ran, let Android release it now.
+                        return if (stopped.get()) {
+                            releaseTex.set(false)
+                            true
+                        } else {
+                            false
+                        }
                     }
 
                     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
@@ -234,14 +264,15 @@ fun WallpaperThumbImage(
     config: WallpaperConfig,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val palette = PalettePreset.byId(config.paletteId)
     val key = ThumbnailRenderer.cacheKey(config)
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(ThumbnailRenderer.getCached(config)) }
 
     LaunchedEffect(key) {
         if (bitmap == null) {
-            val rendered = withContext(Dispatchers.Default) {
-                ThumbnailRenderer.loadOrRender(config)
+            val rendered = withContext(Dispatchers.IO) {
+                ThumbnailRenderer.loadOrRender(context, config)
             }
             bitmap = rendered
         }
