@@ -70,13 +70,13 @@ class EglRenderThread(
     // Zero-allocation fixed 4-slot ring buffer for touch ripples
     private val rX = FloatArray(4)
     private val rY = FloatArray(4)
-    private val rStart = FloatArray(4) { -100f }
+    private val rStart = DoubleArray(4) { -100.0 }
     private val rStrength = FloatArray(4)
     private val rUniform = FloatArray(16)
     private var rippleWriteIdx = 0
 
     @Volatile
-    private var currentTimeSec = 2.4f
+    private var currentTimeSec: Double = CLOCK_START_SEC
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -154,26 +154,43 @@ class EglRenderThread(
         synchronized(lock) { lock.notifyAll() }
     }
 
-    private fun packActiveRipples(nowSec: Float): Int {
+    private fun packActiveRipples(nowSec: Double): Int {
         var count = 0
         synchronized(rippleLock) {
             for (i in 0 until 4) {
                 val strength = rStrength[i]
                 if (strength <= 0.001f) continue
                 val age = nowSec - rStart[i]
-                if (age < 0f || age > 2.2f) {
+                if (age < 0.0 || age > 2.2) {
                     rStrength[i] = 0f
                     continue
                 }
                 val base = count * 4
                 rUniform[base] = rX[i]
                 rUniform[base + 1] = rY[i]
-                rUniform[base + 2] = age
+                rUniform[base + 2] = age.toFloat()
                 rUniform[base + 3] = strength
                 count++
             }
         }
         return count
+    }
+
+    /**
+     * Wraps the Double clock back into a high-precision range while invisible (screen off),
+     * shifting active ripple start times identically so ripple ages stay continuous.
+     */
+    private fun wrapClockIfNeeded() {
+        synchronized(rippleLock) {
+            val excess = currentTimeSec - CLOCK_START_SEC
+            if (excess >= CLOCK_WRAP_SEC) {
+                val shift = kotlin.math.floor(excess / CLOCK_WRAP_SEC) * CLOCK_WRAP_SEC
+                currentTimeSec -= shift
+                for (i in 0 until 4) {
+                    rStart[i] -= shift
+                }
+            }
+        }
     }
 
     override fun run() {
@@ -199,6 +216,7 @@ class EglRenderThread(
                         renderer.pauseMedia()
                         mediaPaused = true
                     }
+                    wrapClockIfNeeded()
                     synchronized(lock) {
                         if (running && !visible) {
                             runCatching { lock.wait(1000L) }
@@ -233,19 +251,25 @@ class EglRenderThread(
                 }
 
                 val nowNs = SystemClock.elapsedRealtimeNanos()
-                val dt = ((nowNs - lastNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.08f)
+                val dtDouble = ((nowNs - lastNs) / 1_000_000_000.0).coerceIn(0.001, 0.08)
+                val dt = dtDouble.toFloat()
                 lastNs = nowNs
-                if (!pausedForPowerSave) {
-                    currentTimeSec += dt
+                val frameTimeSec: Double = if (!pausedForPowerSave) {
+                    synchronized(rippleLock) {
+                        currentTimeSec += dtDouble
+                        currentTimeSec
+                    }
+                } else {
+                    currentTimeSec
                 }
 
-                val rippleCount = packActiveRipples(currentTimeSec)
+                val rippleCount = packActiveRipples(frameTimeSec)
                 val parX = (swipeParallaxX * 0.65f + tiltParallaxX * 0.55f).coerceIn(-1f, 1f)
                 val parY = (tiltParallaxY * 0.55f).coerceIn(-1f, 1f)
 
                 renderer.renderFrame(
                     config = config,
-                    timeSec = currentTimeSec,
+                    timeSec = frameTimeSec.toFloat(),
                     targetParallaxX = parX,
                     targetParallaxY = parY,
                     rippleUniform = rUniform,
@@ -348,5 +372,7 @@ class EglRenderThread(
 
     companion object {
         private const val TAG = "EglRenderThread"
+        private const val CLOCK_START_SEC = 2.4
+        private const val CLOCK_WRAP_SEC = 1800.0
     }
 }
