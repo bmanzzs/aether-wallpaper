@@ -125,6 +125,33 @@ enum class ShaderKind(
         isComplexShowcase = true,
         tierLabel = "SIGNATURE EDITION",
         defaultPaletteId = "foxfire"
+    ),
+    CARINA_CLIFFS(
+        id = "carina_cliffs",
+        defaultTitle = "Carina Cliffs",
+        shortLabel = "Carina",
+        subtitle = "Star-forming nebula spires, ionized rims & newborn supergiants",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "carina"
+    ),
+    SOVEREIGN_RIFT(
+        id = "sovereign_rift",
+        defaultTitle = "Sovereign Rift",
+        shortLabel = "Citadel",
+        subtitle = "3D megastructure canyon, reactor conduits & drifting shuttles",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "citadel"
+    ),
+    KEPLER_DAWN(
+        id = "kepler_dawn",
+        defaultTitle = "Kepler Dawn",
+        shortLabel = "Kepler",
+        subtitle = "Curved exoplanet horizon, glowing night cities & orbital sunrise",
+        isComplexShowcase = true,
+        tierLabel = "SIGNATURE EDITION",
+        defaultPaletteId = "kepler"
     );
 
     companion object {
@@ -311,6 +338,30 @@ data class PalettePreset(
                 primaryHex = 0xFFFFA442L,
                 secondaryHex = 0xFF14C38AL,
                 accentHex = 0xFFFFF286L
+            ),
+            PalettePreset(
+                id = "carina",
+                name = "Carina",
+                backgroundHex = 0xFF02030AL,
+                primaryHex = 0xFF3AE2E8L,
+                secondaryHex = 0xFFE85A6BL,
+                accentHex = 0xFFFFECC4L
+            ),
+            PalettePreset(
+                id = "citadel",
+                name = "Citadel",
+                backgroundHex = 0xFF030408L,
+                primaryHex = 0xFF7AA9DFL,
+                secondaryHex = 0xFFFF3D5AL,
+                accentHex = 0xFFEBF4FFL
+            ),
+            PalettePreset(
+                id = "kepler",
+                name = "Kepler",
+                backgroundHex = 0xFF010308L,
+                primaryHex = 0xFF2E9EFFL,
+                secondaryHex = 0xFF36F0B4L,
+                accentHex = 0xFFFFC466L
             )
         )
 
@@ -385,6 +436,9 @@ object BuiltInWallpapers {
     const val KINTSUGI_ID = "builtin_gilded_kintsugi"
     const val AURORA_ID = "builtin_silk_aurora"
     const val OBSIDIAN_ID = "builtin_liquid_obsidian"
+    const val CARINA_ID = "builtin_carina_cliffs"
+    const val SOVEREIGN_ID = "builtin_sovereign_rift"
+    const val KEPLER_ID = "builtin_kepler_dawn"
 
     private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
         id = "builtin_${shader.id}",
@@ -522,6 +576,51 @@ object BuiltInWallpapers {
         naturePreset(ShaderKind.GLASSWING),
         naturePreset(ShaderKind.EMBER_LOTUS),
         naturePreset(ShaderKind.KOI_CURRENT),
-        naturePreset(ShaderKind.GLOWCAP_GROVE)
+        naturePreset(ShaderKind.GLOWCAP_GROVE),
+        WallpaperConfig(
+            id = CARINA_ID,
+            title = "Carina Cliffs",
+            subtitle = "Star-forming nebula spires, ionized rims & newborn supergiants",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.CARINA_CLIFFS,
+            paletteId = "carina",
+            speed = 1.0f,
+            intensity = 1.06f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = SOVEREIGN_ID,
+            title = "Sovereign Rift",
+            subtitle = "3D megastructure canyon, reactor conduits & drifting shuttles",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.SOVEREIGN_RIFT,
+            paletteId = "citadel",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.26f,
+            parallax = 0.90f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = KEPLER_ID,
+            title = "Kepler Dawn",
+            subtitle = "Curved exoplanet horizon, glowing night cities & orbital sunrise",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.KEPLER_DAWN,
+            paletteId = "kepler",
+            speed = 1.0f,
+            intensity = 1.06f,
+            dim = 0.04f,
+            vignette = 0.22f,
+            parallax = 0.85f,
+            touchRipples = true
+        )
     )
 }

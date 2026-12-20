@@ -185,6 +185,9 @@ class AetherSceneRenderer {
                 ShaderKind.EMBER_LOTUS -> NatureShaders.EMBER_LOTUS_FRAG
                 ShaderKind.KOI_CURRENT -> NatureShaders.KOI_CURRENT_FRAG
                 ShaderKind.GLOWCAP_GROVE -> NatureShaders.GLOWCAP_GROVE_FRAG
+                ShaderKind.CARINA_CLIFFS -> SpaceMasterShaders.CARINA_CLIFFS_FRAG
+                ShaderKind.SOVEREIGN_RIFT -> SpaceMasterShaders.SOVEREIGN_RIFT_FRAG
+                ShaderKind.KEPLER_DAWN -> SpaceMasterShaders.KEPLER_DAWN_FRAG
             }
             val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
             if (id != 0) {
