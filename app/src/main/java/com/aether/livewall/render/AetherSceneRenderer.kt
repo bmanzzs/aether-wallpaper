@@ -120,7 +120,6 @@ class AetherSceneRenderer {
         GLES30.glBindVertexArray(0)
 
         Matrix.setIdentityM(texMatrix, 0)
-        ensureShaderProgram(ShaderKind.AETHER_SANCTUARY)
     }
 
     private fun ensureShaderProgram(kind: ShaderKind): ShaderProgram? {
