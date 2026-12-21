@@ -7,18 +7,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aether.livewall.ui.theme.AetherColors
+import com.aether.livewall.ui.theme.AetherMotion
+import com.aether.livewall.ui.theme.LocalAetherAccent
 import com.aether.livewall.update.Updater
 import java.util.Locale
 
@@ -41,10 +40,11 @@ import java.util.Locale
 fun UpdateBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state = Updater.state.value
+    val accent = LocalAetherAccent.current
 
     AnimatedVisibility(
         visible = state !is Updater.State.None,
-        enter = fadeIn() + slideInVertically { -it },
+        enter = fadeIn(AetherMotion.spatialGlide()) + slideInVertically(AetherMotion.spatialGlide()) { -it },
         exit = fadeOut() + slideOutVertically { -it },
         modifier = modifier
             .fillMaxWidth()
@@ -52,27 +52,28 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         GlassCard(
-            cornerRadius = 22.dp,
+            cornerRadius = 24.dp,
             elevated = true,
             borderBrush = Brush.linearGradient(
                 listOf(
-                    AetherColors.Cyan.copy(alpha = 0.65f),
-                    AetherColors.Violet.copy(alpha = 0.45f)
+                    accent.primary.copy(alpha = 0.65f),
+                    accent.secondary.copy(alpha = 0.45f)
                 )
             )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 when (state) {
                     is Updater.State.Available -> {
                         val mb = formatBytes(state.offer.size)
                         BannerHeader(
                             title = "Update available · ${state.offer.version}",
-                            subtitle = "$mb from your server. Verified before installing."
+                            subtitle = "$mb from your server. Verified before installing.",
+                            accent = accent.primary
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -89,15 +90,16 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         } else 0f
                         BannerHeader(
                             title = "Downloading Aether ${state.offer.version}",
-                            subtitle = "${formatBytes(state.got)} of ${formatBytes(state.offer.size)}"
+                            subtitle = "${formatBytes(state.got)} of ${formatBytes(state.offer.size)}",
+                            accent = accent.primary
                         )
                         LinearProgressIndicator(
                             progress = { frac },
-                            color = AetherColors.Cyan,
+                            color = accent.primary,
                             trackColor = Color.White.copy(alpha = 0.14f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(6.dp)
                                 .clip(RoundedCornerShape(99.dp))
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -108,14 +110,16 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                     is Updater.State.Checking -> {
                         BannerHeader(
                             title = "Verifying update...",
-                            subtitle = "Checking SHA-256 and signing key."
+                            subtitle = "Checking SHA-256 and signing key.",
+                            accent = accent.primary
                         )
                     }
 
                     is Updater.State.NeedsPermission -> {
                         BannerHeader(
                             title = "One quick permission",
-                            subtitle = "Allow \"Install unknown apps\" for Aether, then return to finish installing ${state.offer.version}."
+                            subtitle = "Allow \"Install unknown apps\" for Aether, then return to finish installing ${state.offer.version}.",
+                            accent = AetherColors.Amber
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -129,7 +133,8 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                     is Updater.State.Installing -> {
                         BannerHeader(
                             title = "Installing Aether ${state.offer.version}...",
-                            subtitle = "Android will reopen Aether when done."
+                            subtitle = "Android will reopen Aether when done.",
+                            accent = AetherColors.Mint
                         )
                     }
 
@@ -167,10 +172,10 @@ private fun BannerHeader(
     ) {
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(accent.copy(alpha = 0.18f))
-                .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                .border(1.dp, accent.copy(alpha = 0.48f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             AetherIcon(AetherIconKind.DOWNLOAD, accent, 17.dp)
@@ -184,18 +189,19 @@ private fun BannerHeader(
 
 @Composable
 private fun AccentChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = LocalAetherAccent.current
     Box(
         modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(40.dp)
+            .tactilePress(onClick = onClick)
+            .clip(RoundedCornerShape(13.dp))
             .background(
-                Brush.linearGradient(listOf(AetherColors.Cyan, AetherColors.Violet))
+                Brush.linearGradient(listOf(accent.primary, accent.secondary))
             )
-            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color(0xFF060914), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color(0xFF040710), fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -203,11 +209,11 @@ private fun AccentChip(label: String, onClick: () -> Unit, modifier: Modifier = 
 private fun QuietChip(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(40.dp)
+            .tactilePress(onClick = onClick)
+            .clip(RoundedCornerShape(13.dp))
             .background(Color.White.copy(alpha = 0.09f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(13.dp))
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {

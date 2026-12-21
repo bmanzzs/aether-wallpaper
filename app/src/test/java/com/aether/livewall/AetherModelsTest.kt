@@ -19,10 +19,10 @@ class AetherModelsTest {
 
     @Test
     fun builtInCollectionCoversAllEnginesAndResolvesSavedIds() {
-        assertEquals(19, BuiltInWallpapers.ALL.size)
+        assertEquals(22, BuiltInWallpapers.ALL.size)
         val complex = BuiltInWallpapers.ALL.count { it.shaderKind.isComplexShowcase }
         val simple = BuiltInWallpapers.ALL.count { !it.shaderKind.isComplexShowcase }
-        assertEquals(17, complex)
+        assertEquals(20, complex)
         assertEquals(2, simple)
         assertEquals(
             BuiltInWallpapers.ALL.size,
@@ -35,6 +35,9 @@ class AetherModelsTest {
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.PAPER_BELLOWS_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.SILK_SPINDLE_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.BRASS_CHOIR_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.SLIPSTREAM_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.KUIPER_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.VEIL_ID })
         for (preset in BuiltInWallpapers.ALL) {
             assertTrue(preset.builtIn)
             assertEquals(WallpaperKind.SHADER, preset.kind)
@@ -52,14 +55,16 @@ class AetherModelsTest {
             "aether_sanctuary", "gargantua", "astral_medusa", "shattered_prism", "neon_rain",
             "gilded_kintsugi", "silk_aurora", "liquid_obsidian", "mirror_pines", "glasswing",
             "ember_lotus", "koi_current", "glowcap_grove", "carina_cliffs", "sovereign_rift",
-            "kepler_dawn", "paper_bellows", "silk_spindle", "brass_choir"
+            "kepler_dawn", "paper_bellows", "silk_spindle", "brass_choir",
+            "slipstream_warp", "kuiper_drift", "veil_transit"
         )
         assertEquals(sceneIds, ShaderKind.entries.map { it.id })
         assertEquals(sceneIds.map { "builtin_$it" }, BuiltInWallpapers.ALL.map { it.id })
         val paletteIds = listOf(
             "celestial", "event_horizon", "abyssal", "diamond", "neon_noir", "kintsugi", "aurora",
             "titanium", "eclipse", "velvet", "alpine", "morpho", "peony", "lagoon", "foxfire",
-            "carina", "citadel", "kepler", "washi", "loom", "brass"
+            "carina", "citadel", "kepler", "washi", "loom", "brass",
+            "slipstream", "kuiper", "veil"
         )
         assertEquals(paletteIds, PalettePreset.ALL.map { it.id })
         val atelier = listOf(ShaderKind.PAPER_BELLOWS, ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR)
@@ -69,11 +74,18 @@ class AetherModelsTest {
             assertEquals(kind, ShaderKind.fromId(kind.id))
         }
         assertEquals(3, atelier.map { it.defaultPaletteId }.toSet().size)
+        val voyage = listOf(ShaderKind.SLIPSTREAM_WARP, ShaderKind.KUIPER_DRIFT, ShaderKind.VEIL_TRANSIT)
+        voyage.forEach { kind ->
+            assertTrue(kind.isComplexShowcase)
+            assertEquals("VOYAGE EDITION", kind.tierLabel)
+            assertEquals(kind, ShaderKind.fromId(kind.id))
+        }
+        assertEquals(3, voyage.map { it.defaultPaletteId }.toSet().size)
     }
 
     @Test
     fun allPalettesHaveNormalizedRgbAndUniqueIds() {
-        assertEquals(21, PalettePreset.ALL.size)
+        assertEquals(24, PalettePreset.ALL.size)
         assertEquals(PalettePreset.ALL.size, PalettePreset.ALL.map { it.id }.toSet().size)
         PalettePreset.ALL.forEach { palette ->
             listOf(
@@ -102,6 +114,7 @@ class AetherModelsTest {
     @Test
     fun updaterVersionComparisonWorks() {
         assertTrue(Updater.newer("1.0.1", "1.0.0"))
+        assertTrue(Updater.newer("1.1.0", "1.0.9"))
         assertTrue(Updater.newer("1.10", "1.9"))
         assertTrue(Updater.newer("2.0", "1.9.9"))
         assertFalse(Updater.newer("1.0.0", "1.0.0"))

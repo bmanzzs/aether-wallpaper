@@ -179,6 +179,33 @@ enum class ShaderKind(
         isComplexShowcase = true,
         tierLabel = "KINETIC ATELIER",
         defaultPaletteId = "brass"
+    ),
+    SLIPSTREAM_WARP(
+        id = "slipstream_warp",
+        defaultTitle = "Slipstream Warp",
+        shortLabel = "Slipstream",
+        subtitle = "Relativistic hyperdrive tunnel, Doppler star-streaks & bow shock",
+        isComplexShowcase = true,
+        tierLabel = "VOYAGE EDITION",
+        defaultPaletteId = "slipstream"
+    ),
+    KUIPER_DRIFT(
+        id = "kuiper_drift",
+        defaultTitle = "Kuiper Drift",
+        shortLabel = "Kuiper",
+        subtitle = "3D flythrough across tumbling ice asteroids & a ringed giant",
+        isComplexShowcase = true,
+        tierLabel = "VOYAGE EDITION",
+        defaultPaletteId = "kuiper"
+    ),
+    VEIL_TRANSIT(
+        id = "veil_transit",
+        defaultTitle = "Veil Transit",
+        shortLabel = "Veil",
+        subtitle = "Volumetric flight through glowing rose & emerald nebula clouds",
+        isComplexShowcase = true,
+        tierLabel = "VOYAGE EDITION",
+        defaultPaletteId = "veil"
     );
 
     companion object {
@@ -413,6 +440,30 @@ data class PalettePreset(
                 primaryHex = 0xFFD9A24AL,
                 secondaryHex = 0xFF1C6B63L,
                 accentHex = 0xFFFFE6B8L
+            ),
+            PalettePreset(
+                id = "slipstream",
+                name = "Slipstream",
+                backgroundHex = 0xFF01030AL,
+                primaryHex = 0xFF38E8FFL,
+                secondaryHex = 0xFF7E5BFFL,
+                accentHex = 0xFFFFF2D8L
+            ),
+            PalettePreset(
+                id = "kuiper",
+                name = "Kuiper",
+                backgroundHex = 0xFF020308L,
+                primaryHex = 0xFF6CE5FFL,
+                secondaryHex = 0xFFFF8F4CL,
+                accentHex = 0xFFF4FAFFL
+            ),
+            PalettePreset(
+                id = "veil",
+                name = "Veil",
+                backgroundHex = 0xFF020209L,
+                primaryHex = 0xFFFF6B9DL,
+                secondaryHex = 0xFF36E5C8L,
+                accentHex = 0xFFFFE8A8L
             )
         )
 
@@ -493,6 +544,9 @@ object BuiltInWallpapers {
     const val PAPER_BELLOWS_ID = "builtin_paper_bellows"
     const val SILK_SPINDLE_ID = "builtin_silk_spindle"
     const val BRASS_CHOIR_ID = "builtin_brass_choir"
+    const val SLIPSTREAM_ID = "builtin_slipstream_warp"
+    const val KUIPER_ID = "builtin_kuiper_drift"
+    const val VEIL_ID = "builtin_veil_transit"
 
     private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
         id = "builtin_${shader.id}",
@@ -719,6 +773,51 @@ object BuiltInWallpapers {
             dim = 0.04f,
             vignette = 0.24f,
             parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = SLIPSTREAM_ID,
+            title = "Slipstream Warp",
+            subtitle = "Relativistic hyperdrive tunnel, Doppler star-streaks & bow shock",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.SLIPSTREAM_WARP,
+            paletteId = "slipstream",
+            speed = 1.0f,
+            intensity = 1.06f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.88f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = KUIPER_ID,
+            title = "Kuiper Drift",
+            subtitle = "3D flythrough across tumbling ice asteroids & a ringed giant",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.KUIPER_DRIFT,
+            paletteId = "kuiper",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.90f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = VEIL_ID,
+            title = "Veil Transit",
+            subtitle = "Volumetric flight through glowing rose & emerald nebula clouds",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.VEIL_TRANSIT,
+            paletteId = "veil",
+            speed = 1.0f,
+            intensity = 1.06f,
+            dim = 0.04f,
+            vignette = 0.22f,
+            parallax = 0.88f,
             touchRipples = true
         )
     )

@@ -1,30 +1,131 @@
 package com.aether.livewall.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.aether.livewall.model.PalettePreset
 
 object AetherColors {
-    val Obsidian = Color(0xFF05060C)
-    val Glass = Color(0xCF0D1120)
-    val GlassElevated = Color(0xEC101424)
+    val Obsidian = Color(0xFF04050B)
+    val ObsidianDeep = Color(0xFF020307)
+    val Glass = Color(0xCC0B1020)
+    val GlassElevated = Color(0xEA0E1324)
+    val GlassFrost = Color(0xD811172B)
     val GlassBorder = Color(0x28FFFFFF)
-    val GlassBorderStrong = Color(0x45FFFFFF)
+    val GlassBorderStrong = Color(0x48FFFFFF)
+    val SpecularTop = Color(0x70FFFFFF)
     val Cyan = Color(0xFF5CE1E6)
     val Violet = Color(0xFF9B7BFF)
     val Champagne = Color(0xFFF6D28B)
     val Mint = Color(0xFF3CE6B0)
     val Amber = Color(0xFFFFB454)
     val Rose = Color(0xFFFF6B8B)
-    val TextPrimary = Color(0xFFF5F7FC)
-    val TextSecondary = Color(0xFFA6B0C6)
-    val TextTertiary = Color(0xFF6E778E)
+    val TextPrimary = Color(0xFFF6F8FE)
+    val TextSecondary = Color(0xFFA9B4CC)
+    val TextTertiary = Color(0xFF6E7891)
+}
+
+/**
+ * Unified 120 Hz spring & motion specs for spatial transitions across Aether.
+ */
+object AetherMotion {
+    fun <T> spatialGlide() = spring<T>(
+        dampingRatio = 0.86f,
+        stiffness = 340f
+    )
+
+    fun <T> spatialSnap() = spring<T>(
+        dampingRatio = 0.76f,
+        stiffness = 440f
+    )
+
+    fun <T> tactilePress() = spring<T>(
+        dampingRatio = 0.62f,
+        stiffness = 620f
+    )
+
+    fun <T> sheetSpring() = spring<T>(
+        dampingRatio = 0.82f,
+        stiffness = 380f
+    )
+
+    fun colorMorph() = tween<Color>(durationMillis = 480, easing = FastOutSlowInEasing)
+}
+
+/**
+ * Adaptive chrome colors smoothly morphed from the currently selected wallpaper's palette
+ * so glass rims, glow halos, buttons, and dock beacons breathe with the active live world.
+ */
+@Immutable
+data class AetherAccentState(
+    val primary: Color = AetherColors.Cyan,
+    val secondary: Color = AetherColors.Violet,
+    val highlight: Color = AetherColors.Champagne
+)
+
+val LocalAetherAccent = staticCompositionLocalOf { AetherAccentState() }
+
+private fun liftForUi(raw: Color, fallback: Color): Color {
+    // Keep UI chrome luminous and legible even when a wallpaper uses a deep jewel palette.
+    val lum = raw.luminance()
+    val lifted = when {
+        lum < 0.14f -> lerp(raw, Color.White, 0.42f)
+        lum < 0.28f -> lerp(raw, Color.White, 0.18f)
+        else -> raw
+    }
+    return lerp(lifted, fallback, 0.12f)
+}
+
+@Composable
+fun ProvideAetherAccent(
+    palette: PalettePreset,
+    content: @Composable () -> Unit
+) {
+    val targetPrimary = liftForUi(Color(palette.primaryHex), AetherColors.Cyan)
+    val targetSecondary = liftForUi(Color(palette.secondaryHex), AetherColors.Violet)
+    val targetHighlight = liftForUi(Color(palette.accentHex), AetherColors.Champagne)
+
+    val primary by animateColorAsState(
+        targetValue = targetPrimary,
+        animationSpec = AetherMotion.colorMorph(),
+        label = "accentPrimary"
+    )
+    val secondary by animateColorAsState(
+        targetValue = targetSecondary,
+        animationSpec = AetherMotion.colorMorph(),
+        label = "accentSecondary"
+    )
+    val highlight by animateColorAsState(
+        targetValue = targetHighlight,
+        animationSpec = AetherMotion.colorMorph(),
+        label = "accentHighlight"
+    )
+
+    CompositionLocalProvider(
+        LocalAetherAccent provides AetherAccentState(
+            primary = primary,
+            secondary = secondary,
+            highlight = highlight
+        ),
+        content = content
+    )
 }
 
 private val DarkScheme = darkColorScheme(
@@ -35,9 +136,9 @@ private val DarkScheme = darkColorScheme(
     tertiary = AetherColors.Champagne,
     background = AetherColors.Obsidian,
     onBackground = AetherColors.TextPrimary,
-    surface = Color(0xFF0D101D),
+    surface = Color(0xFF0C101E),
     onSurface = AetherColors.TextPrimary,
-    surfaceVariant = Color(0xFF171C30),
+    surfaceVariant = Color(0xFF171D32),
     onSurfaceVariant = AetherColors.TextSecondary,
     outline = AetherColors.GlassBorder
 )
@@ -45,24 +146,24 @@ private val DarkScheme = darkColorScheme(
 private val AetherTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 30.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp
+        letterSpacing = (-0.9).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
+        fontSize = 23.sp,
         lineHeight = 28.sp,
-        letterSpacing = (-0.3).sp
+        letterSpacing = (-0.5).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.2).sp
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -87,7 +188,7 @@ private val AetherTypography = Typography(
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.6.sp
+        letterSpacing = 0.8.sp
     )
 )
 

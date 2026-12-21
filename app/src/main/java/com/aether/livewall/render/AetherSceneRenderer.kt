@@ -191,6 +191,9 @@ class AetherSceneRenderer {
                 ShaderKind.PAPER_BELLOWS -> AtelierShaders.PAPER_BELLOWS_FRAG
                 ShaderKind.SILK_SPINDLE -> AtelierShaders.SILK_SPINDLE_FRAG
                 ShaderKind.BRASS_CHOIR -> AtelierShaders.BRASS_CHOIR_FRAG
+                ShaderKind.SLIPSTREAM_WARP -> SpaceVoyageShaders.SLIPSTREAM_WARP_FRAG
+                ShaderKind.KUIPER_DRIFT -> SpaceVoyageShaders.KUIPER_DRIFT_FRAG
+                ShaderKind.VEIL_TRANSIT -> SpaceVoyageShaders.VEIL_TRANSIT_FRAG
             }
             val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
             if (id != 0) {
