@@ -104,6 +104,8 @@ fun PreviewEditorScreen(
     showClockOverlayInitially: Boolean,
     targetFps: Int,
     shaderScale: Float,
+    paused: Boolean,
+    thermalLimit: Int,
     onBack: () -> Unit,
     onSaveAndApply: (WallpaperConfig) -> Unit,
     onSaveCopy: (WallpaperConfig, String) -> Unit,
@@ -133,6 +135,8 @@ fun PreviewEditorScreen(
             config = draft,
             targetFps = targetFps,
             shaderScale = shaderScale,
+            paused = paused || showRenameDialog || showSaveCopyDialog || showDeleteDialog,
+            thermalLimit = thermalLimit,
             interactiveRipples = draft.touchRipples && !moveMode,
             swipeOffset = swipeOffset,
             onDragSwipeDelta = if (moveMode) null else { dx ->

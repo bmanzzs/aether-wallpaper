@@ -1,10 +1,15 @@
 package com.aether.livewall
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -45,6 +50,7 @@ import com.aether.livewall.model.ApplyTarget
 import com.aether.livewall.model.BuiltInWallpapers
 import com.aether.livewall.model.PalettePreset
 import com.aether.livewall.model.WallpaperConfig
+import com.aether.livewall.render.FramePolicy
 import com.aether.livewall.ui.components.ApplyTargetSheet
 import com.aether.livewall.ui.components.FloatingBottomBar
 import com.aether.livewall.ui.components.MainTab
@@ -143,7 +149,7 @@ private fun AetherApp(
 
     var isLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherActiveWallpaper(context)) }
     var isLockLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherLockActive(context)) }
-    var isBatteryUnrestricted by remember { mutableStateOf(SystemSettingsHelper.isIgnoringBatteryOptimizations(context)) }
+    var thermalLimit by remember { mutableStateOf(120) }
     var isPowerSave by remember { mutableStateOf(SystemSettingsHelper.isPowerSaveModeOn(context)) }
     var needsLocalNet by remember { mutableStateOf(!Updater.hasLocalNetPermission(context)) }
     var needsNotifPerm by remember {
@@ -180,11 +186,53 @@ private fun AetherApp(
     fun refreshSystemStatus() {
         isLiveActive = SystemSettingsHelper.isAetherActiveWallpaper(context)
         isLockLiveActive = SystemSettingsHelper.isAetherLockActive(context)
-        isBatteryUnrestricted = SystemSettingsHelper.isIgnoringBatteryOptimizations(context)
         isPowerSave = SystemSettingsHelper.isPowerSaveModeOn(context)
         needsLocalNet = !Updater.hasLocalNetPermission(context)
         needsNotifPerm = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    }
+
+    // The wallpaper service has a separate lifecycle. Previews need their own foreground-only
+    // power notifications, including saver changes made in Quick Settings while Aether is open.
+    DisposableEffect(lifecycleOwner, prefs.adaptiveThermal) {
+        val pm = context.getSystemService(PowerManager::class.java)
+        val thermal = if (Build.VERSION.SDK_INT >= 29 && prefs.adaptiveThermal) {
+            PowerManager.OnThermalStatusChangedListener { thermalLimit = FramePolicy.thermalLimit(it) }
+        } else null
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                isPowerSave = pm.isPowerSaveMode
+            }
+        }
+        var registered = false
+        fun unregister() {
+            if (!registered) return
+            context.unregisterReceiver(receiver)
+            if (Build.VERSION.SDK_INT >= 29 && thermal != null) {
+                runCatching { pm.removeThermalStatusListener(thermal) }
+            }
+            registered = false
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isPowerSave = pm.isPowerSaveMode
+                    context.registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+                    registered = true
+                    thermalLimit = 120
+                    if (Build.VERSION.SDK_INT >= 29 && thermal != null) {
+                        runCatching { pm.addThermalStatusListener(thermal) }
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> unregister()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregister()
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -242,7 +290,7 @@ private fun AetherApp(
     val selectedWallpaper = wallpapers.firstOrNull { it.id == selectedId } ?: homeWallpaper
     val activePalette = PalettePreset.byId((editorSession?.config ?: selectedWallpaper).paletteId)
 
-    val setupStepsDone = (if (isLiveActive) 1 else 0) + (if (isBatteryUnrestricted) 1 else 0)
+    val pausePreview = pendingApply != null || (prefs.pauseOnPowerSaver && isPowerSave)
 
     // Living adaptive accent chrome smoothly harmonizes the whole UI with the selected live scene
     ProvideAetherAccent(palette = activePalette) {
@@ -275,11 +323,12 @@ private fun AetherApp(
                         activeHomeId = prefs.activeWallpaperId,
                         activeLockId = prefs.effectiveLockWallpaperId,
                         isLiveWallpaperActive = isLiveActive,
-                        setupStepsDone = setupStepsDone,
                         targetFps = prefs.frameRateMode.targetFps,
                         shaderScale = prefs.shaderQuality.scale,
+                        paused = pausePreview,
+                        thermalLimit = thermalLimit,
                         ripplesEnabled = prefs.globalTouchRipples,
-                        previewActive = editorSession == null,
+                        previewActive = editorSession == null && activeTab == MainTab.GALLERY,
                         showGrid = showAllGrid,
                         onShowGridChange = { showAllGrid = it },
                         onSelect = { selectedId = it.id },
@@ -326,7 +375,6 @@ private fun AetherApp(
                         homeWallpaper = homeWallpaper,
                         lockWallpaper = lockWallpaper,
                         hasSeparateLock = prefs.lockWallpaperId != null && prefs.lockWallpaperId != prefs.activeWallpaperId,
-                        isBatteryUnrestricted = isBatteryUnrestricted,
                         isPowerSaveMode = isPowerSave,
                         updateNote = Updater.note.value,
                         needsLocalNetPermission = needsLocalNet,
@@ -341,7 +389,6 @@ private fun AetherApp(
                             activeTab = MainTab.GALLERY
                         },
                         onOpenWallpaperPreview = { SystemSettingsHelper.openLiveWallpaperPreview(context) },
-                        onOpenBatterySettings = { SystemSettingsHelper.openBatteryOptimizationDirect(context) },
                         onOpenAppInfo = { SystemSettingsHelper.openAppInfo(context) },
                         onCheckForUpdates = { Updater.checkNow(context) },
                         onRequestLocalNet = {
@@ -380,7 +427,7 @@ private fun AetherApp(
                 FloatingBottomBar(
                     selectedTab = activeTab,
                     onSelect = { activeTab = it },
-                    setupNeedsAttention = setupStepsDone < 2
+                    setupNeedsAttention = !isLiveActive
                 )
             }
 
@@ -403,6 +450,8 @@ private fun AetherApp(
                         showClockOverlayInitially = prefs.showClockOverlayInPreview,
                         targetFps = prefs.frameRateMode.targetFps,
                         shaderScale = prefs.shaderQuality.scale,
+                        paused = pausePreview,
+                        thermalLimit = thermalLimit,
                         onBack = {
                             editorSession = null
                             refreshList()

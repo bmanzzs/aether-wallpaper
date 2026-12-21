@@ -8,7 +8,7 @@ import android.opengl.EGLSurface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
+import android.opengl.GLES30
 import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
@@ -16,27 +16,22 @@ import com.aether.livewall.model.WallpaperConfig
 import com.aether.livewall.model.WallpaperKind
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Battery-tuned EGL14 render thread driving [AetherSceneRenderer] on either a WallpaperService
- * Surface or a Compose TextureView SurfaceTexture.
- * Uses a Looper + Choreographer to draw strictly on every Nth display vsync, Surface.setFrameRate
+ * Surface or a Compose-hosted SurfaceView.
+ * Paces frames by monotonic VSYNC timestamps across variable refresh rates, with Surface.setFrameRate
  * hints on API 30+, zero per-frame heap allocations, and a fixed 4-slot primitive ripple buffer.
  */
 class EglRenderThread(
-    private val windowSurface: Any,
+    private val windowSurface: Surface,
     private val initialWidth: Int,
     private val initialHeight: Int,
     private val initialConfig: WallpaperConfig,
     private val initialFps: Int = 60,
     private val initialShaderScale: Float = 0.75f,
-    private val displayRefreshHz: Float = 60f,
-    private val frameRateSurface: Surface? = windowSurface as? Surface,
-    private val nameTag: String = "AetherGL",
-    private val onStopped: (() -> Unit)? = null
+    private val nameTag: String = "AetherGL"
 ) : Thread(nameTag) {
 
     @Volatile
@@ -94,7 +89,7 @@ class EglRenderThread(
     private var configDirty: Boolean = true
 
     @Volatile
-    private var lastInteractionNs: Long = SystemClock.elapsedRealtimeNanos()
+    private var lastInteractionNs: Long = System.nanoTime()
 
     @Volatile
     private var renderHandler: Handler? = null
@@ -117,25 +112,32 @@ class EglRenderThread(
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
     fun updateConfig(newConfig: WallpaperConfig) {
+        if (config == newConfig) return
         config = newConfig
         configDirty = true
         contentDirty = true
-        lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+        lastInteractionNs = System.nanoTime()
         wake()
     }
 
     fun updateTargetFps(fps: Int) {
+        if (fps == targetFps) return
         targetFps = fps.coerceIn(15, 120)
+        contentDirty = true
         wake()
     }
 
     fun updateThermalCapFps(capFps: Int) {
+        if (thermalCapFps == capFps) return
         thermalCapFps = capFps.coerceIn(15, 120)
+        contentDirty = true
         wake()
     }
 
     fun updateShaderScale(scale: Float) {
+        if (scale == shaderScale) return
         shaderScale = scale.coerceIn(0.45f, 1.0f)
+        configDirty = true
         contentDirty = true
         wake()
     }
@@ -151,17 +153,22 @@ class EglRenderThread(
     }
 
     fun setVisible(isVisible: Boolean) {
+        if (visible == isVisible) return
         visible = isVisible
         if (isVisible) {
             contentDirty = true
-            lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+            lastInteractionNs = System.nanoTime()
         }
         wake()
     }
 
     fun setPausedForPowerSave(paused: Boolean) {
+        if (pausedForPowerSave == paused) return
         pausedForPowerSave = paused
-        if (!paused) contentDirty = true
+        if (!paused) {
+            contentDirty = true
+            lastInteractionNs = System.nanoTime()
+        }
         wake()
     }
 
@@ -171,7 +178,7 @@ class EglRenderThread(
         if (delta > 0.001f) {
             swipeParallaxX = next
             if (delta > 0.005f) {
-                lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+                lastInteractionNs = System.nanoTime()
             }
             contentDirty = true
             wake()
@@ -183,18 +190,17 @@ class EglRenderThread(
         val ny = y.coerceIn(-1f, 1f)
         val dx = abs(nx - tiltParallaxX)
         val dy = abs(ny - tiltParallaxY)
-        if (dx > 0.003f || dy > 0.003f) {
+        if (dx > 0.012f || dy > 0.012f || (nx == 0f && ny == 0f && dx + dy > 0f)) {
             tiltParallaxX = nx
             tiltParallaxY = ny
-            if (dx > 0.02f || dy > 0.02f) {
-                lastInteractionNs = SystemClock.elapsedRealtimeNanos()
-            }
+            // Sensor noise alone must not keep the wallpaper at its interaction frame rate.
             contentDirty = true
             wake()
         }
     }
 
     fun addRipple(screenX: Float, screenY: Float, strength: Float = 1.0f) {
+        if (!visible || pausedForPowerSave) return
         val w = viewWidth.toFloat().coerceAtLeast(1f)
         val h = viewHeight.toFloat().coerceAtLeast(1f)
         val minDim = min(w, h)
@@ -208,7 +214,7 @@ class EglRenderThread(
             rStrength[i] = strength.coerceIn(0.2f, 1.4f)
             rippleWriteIdx = (i + 1) and 3
         }
-        lastInteractionNs = SystemClock.elapsedRealtimeNanos()
+        lastInteractionNs = System.nanoTime()
         contentDirty = true
         wake()
     }
@@ -225,7 +231,7 @@ class EglRenderThread(
 
     private fun applySurfaceFrameRate(fps: Float) {
         if (Build.VERSION.SDK_INT < 30) return
-        val surf = frameRateSurface ?: return
+        val surf = windowSurface
         if (!surf.isValid) return
         if (abs(fps - lastVotedFps) < 0.1f) return
         lastVotedFps = fps
@@ -243,24 +249,12 @@ class EglRenderThread(
         }
     }
 
-    private fun desiredEffectiveFps(nowNs: Long, hasRipples: Boolean): Int {
-        val base = min(targetFps, thermalCapFps).coerceAtLeast(1)
-        val photoIdle = config.kind == WallpaperKind.PHOTO &&
-            !hasRipples &&
-            (nowNs - lastInteractionNs) > PHOTO_IDLE_DELAY_NS
-        return if (photoIdle) min(base, PHOTO_IDLE_FPS) else base
-    }
-
-    private fun desiredVoteFps(nowNs: Long = SystemClock.elapsedRealtimeNanos()): Float {
-        if (!visible || pausedForPowerSave) return 0f
-        return desiredEffectiveFps(nowNs, hasActiveRipples()).toFloat()
-    }
-
     private var looperRef: Looper? = null
     private var choreographerRef: Choreographer? = null
     private var frameCallbackRef: Choreographer.FrameCallback? = null
     private var frameScheduled = false
-    private var activeWakeFn: (() -> Unit)? = null
+    @Volatile
+    private var activeWakeFn: Runnable? = null
 
     private fun wake() {
         val h = renderHandler ?: return
@@ -319,10 +313,7 @@ class EglRenderThread(
     }
 
     override fun run() {
-        if (!running) {
-            runCatching { onStopped?.invoke() }
-            return
-        }
+        if (!running) return
         Looper.prepare()
         val looper = Looper.myLooper() ?: return
         val handler = Handler(looper)
@@ -336,105 +327,150 @@ class EglRenderThread(
             Log.e(TAG, "EGL init failed for $nameTag")
             releaseEgl()
             renderHandler = null
-            runCatching { onStopped?.invoke() }
             return
         }
 
-        var lastNs = SystemClock.elapsedRealtimeNanos()
+        val pacer = FramePacer()
+        val pressure = GpuPressure()
+        var lastDrawNs = 0L
+        var lastScene = initialConfig.shaderKind
+        var lastKind = initialConfig.kind
+        var lastScale = shaderScale
+        var lastFps = 0
         var mediaPaused = false
-        var drewStaticOnce = false
-        var vsyncCount = 0L
+        var drewFrame = false
+        var gpuFence = 0L
+        var retrying = false
 
-        fun scheduleNextFrame() {
-            val cb = frameCallbackRef ?: return
-            if (!frameScheduled && running) {
-                frameScheduled = true
-                choreographer.postFrameCallback(cb)
+        fun clearFence() {
+            if (gpuFence != 0L) {
+                GLES30.glDeleteSync(gpuFence)
+                gpuFence = 0L
             }
         }
 
-        fun drawOrSchedule(frameTimeNanos: Long, force: Boolean) {
+        fun scheduleNextFrame(immediate: Boolean = false) {
+            val cb = frameCallbackRef ?: return
+            if (frameScheduled || !running || !visible) return
+            frameScheduled = true
+            val delay = if (immediate) 0L else pacer.delayMs(System.nanoTime())
+            if (delay == 0L) choreographer.postFrameCallback(cb)
+            else choreographer.postFrameCallbackDelayed(cb, delay)
+        }
+
+        fun sleep() {
+            if (frameScheduled) {
+                frameCallbackRef?.let { choreographer.removeFrameCallback(it) }
+                frameScheduled = false
+            }
+            if (!mediaPaused) {
+                renderer.pauseMedia()
+                mediaPaused = true
+                synchronized(rippleLock) { rStrength.fill(0f) }
+                wrapClockIfNeeded()
+                clearFence()
+                pacer.reset()
+                lastDrawNs = 0L
+                retrying = false
+            }
+            applySurfaceFrameRate(0f)
+        }
+
+        fun needsStill(): Boolean = !drewFrame || sizeChanged || configDirty
+
+        fun drawOrSchedule(now: Long) {
             if (!running) {
                 stopLoopOnThread()
                 return
             }
-
-            if (!visible) {
-                if (!mediaPaused) {
-                    renderer.pauseMedia()
-                    mediaPaused = true
-                }
-                applySurfaceFrameRate(0f)
-                wrapClockIfNeeded()
-                lastNs = frameTimeNanos
+            val paused = pausedForPowerSave
+            if (!visible || (paused && !needsStill())) {
+                sleep()
                 return
             }
 
-            if (pausedForPowerSave && drewStaticOnce) {
-                if (!mediaPaused) {
-                    renderer.pauseMedia()
-                    mediaPaused = true
-                }
-                applySurfaceFrameRate(0f)
-                lastNs = frameTimeNanos
-                return
+            val cfg = config
+            val quality = shaderScale
+            val sceneChanged = cfg.shaderKind != lastScene || cfg.kind != lastKind
+            if (sceneChanged || quality != lastScale || sizeChanged) {
+                pressure.reset()
+                pacer.reset()
+                lastScene = cfg.shaderKind
+                lastKind = cfg.kind
+                lastScale = quality
+                lastDrawNs = 0L
             }
-
-            if (mediaPaused) {
-                renderer.resumeMedia()
-                mediaPaused = false
-                lastNs = frameTimeNanos
-            }
-
-            val sizeDirty = sizeChanged
-            if (sizeDirty) {
-                sizeChanged = false
-                renderer.setSize(surfaceWidth, surfaceHeight)
-            }
-
-            val hasRipples = hasActiveRipples()
-            val effectiveFps = desiredEffectiveFps(frameTimeNanos, hasRipples)
-            applySurfaceFrameRate(if (!visible || pausedForPowerSave) 0f else effectiveFps.toFloat())
-            val vsyncStep = max(1, (displayRefreshHz / effectiveFps.toFloat()).roundToInt())
-
-            vsyncCount++
-            val urgent = force || sizeDirty || configDirty || !drewStaticOnce
-            if (!urgent && !hasRipples && (vsyncCount % vsyncStep != 0L)) {
+            val idle = now - lastInteractionNs >= FramePolicy.ACTIVE_NS
+            val thermal = thermalCapFps
+            val fps = FramePolicy.fps(cfg.kind, cfg.shaderKind, targetFps, thermal, pressure.level, idle)
+            applySurfaceFrameRate(if (paused) 0f else fps.toFloat())
+            // Never bypass pacing for accelerometer, touch or slider events.
+            if (!pacer.due(now, fps) && !paused) {
                 scheduleNextFrame()
                 return
             }
 
-            val dtDouble = ((frameTimeNanos - lastNs) / 1_000_000_000.0).coerceIn(0.001, 0.08)
-            val dt = dtDouble.toFloat()
-            lastNs = frameTimeNanos
-
-            val frameTimeSec: Double = if (!pausedForPowerSave) {
-                synchronized(rippleLock) {
-                    currentTimeSec += dtDouble
-                    currentTimeSec
+            // Keep at most one expensive shader draw in flight. Poll once without waiting on
+            // the GPU. If it is still busy, leave time for the launcher and retry next VSYNC.
+            if (gpuFence != 0L) {
+                val busy = GLES30.glClientWaitSync(gpuFence, 0, 0L) == GLES30.GL_TIMEOUT_EXPIRED
+                if (busy && !paused && !sceneChanged && lastDrawNs != 0L && now - lastDrawNs < 250_000_000L) {
+                    pressure.sample(now, overloaded = true)
+                    retrying = true
+                    scheduleNextFrame(immediate = true)
+                    return
                 }
-            } else {
-                currentTimeSec
+                clearFence()
             }
-
-            val rippleCount = packActiveRipples(frameTimeSec)
+            if (mediaPaused) {
+                if (!paused && !sceneChanged) renderer.resumeMedia()
+                mediaPaused = false
+            }
+            if (sizeChanged) {
+                sizeChanged = false
+                renderer.setSize(surfaceWidth, surfaceHeight)
+            }
+            val elapsed = if (lastDrawNs == 0L) 0L else now - lastDrawNs
+            if (cfg.kind == WallpaperKind.SHADER && elapsed > 0L && fps == lastFps && !retrying && !paused) {
+                // Some EGL drivers absorb backpressure inside swapBuffers before the fence
+                // check. Also detect repeated long gaps without treating normal VSYNC rounding as load.
+                pressure.sample(now, overloaded = elapsed > 1_000_000_000L / fps + 14_000_000L)
+            }
+            retrying = false
+            lastFps = fps
+            lastDrawNs = now
+            pacer.submitted(now)
+            val dt = (elapsed / 1_000_000_000.0).coerceIn(0.0, 0.10)
+            if (!paused) currentTimeSec += dt
+            val rippleCount = if (paused) 0 else packActiveRipples(currentTimeSec)
             val parX = (swipeParallaxX * 0.65f + tiltParallaxX * 0.55f).coerceIn(-1f, 1f)
-            val parY = (tiltParallaxY * 0.55f).coerceIn(-1f, 1f)
+            val parY = tiltParallaxY * 0.55f
+            val scale = if (cfg.kind == WallpaperKind.SHADER) {
+                FramePolicy.scale(cfg.shaderKind, surfaceWidth, surfaceHeight, quality, pressure.level, thermal)
+            } else quality
+            // Clear only the version we're about to draw. A racing edit must wake a held still.
             configDirty = false
+            if (config !== cfg || quality != shaderScale) configDirty = true
             contentDirty = false
-
+            // A video opened while frozen has no decoded frame yet. Use its existing still
+            // without waking the decoder. On resume the real media path is restored.
+            val frameConfig = if (paused && cfg.kind == WallpaperKind.VIDEO && cfg.mediaThumbPath != null) {
+                cfg.copy(kind = WallpaperKind.ANIMATED_IMAGE, mediaPath = cfg.mediaThumbPath)
+            } else cfg
             renderer.renderFrame(
-                config = config,
-                timeSec = frameTimeSec.toFloat(),
+                config = frameConfig,
+                timeSec = currentTimeSec.toFloat(),
                 targetParallaxX = parX,
                 targetParallaxY = parY,
                 rippleUniform = rUniform,
                 rippleCount = rippleCount,
-                dtSec = dt,
-                shaderScale = shaderScale
+                dtSec = dt.toFloat(),
+                shaderScale = scale
             )
-            drewStaticOnce = true
-
+            drewFrame = true
+            if (cfg.kind == WallpaperKind.SHADER && !paused) {
+                gpuFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+            }
             if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
                 val err = EGL14.eglGetError()
                 Log.w(TAG, "eglSwapBuffers failed: 0x${Integer.toHexString(err)}")
@@ -444,52 +480,40 @@ class EglRenderThread(
                     return
                 }
             }
-
-            val needsNext = renderer.needsAnotherFrame(
-                config = config,
-                targetParallaxX = parX,
-                targetParallaxY = parY,
-                hasRipples = rippleCount > 0 || hasActiveRipples()
-            )
-            if (!pausedForPowerSave && visible && needsNext) {
+            if (paused || !visible) {
+                sleep()
+            } else if (renderer.needsAnotherFrame(cfg, parX, parY, rippleCount > 0)) {
                 scheduleNextFrame()
             }
         }
 
-        val frameCb = Choreographer.FrameCallback { frameTimeNanos ->
+        frameCallbackRef = Choreographer.FrameCallback { frameTimeNanos ->
             frameScheduled = false
-            drawOrSchedule(frameTimeNanos, force = false)
+            drawOrSchedule(frameTimeNanos)
         }
-        frameCallbackRef = frameCb
 
-        activeWakeFn = {
+        activeWakeFn = Runnable {
             wakePending.set(false)
-            if (!running) {
-                stopLoopOnThread()
-            } else if (visible && (!pausedForPowerSave || !drewStaticOnce)) {
-                if (contentDirty || sizeChanged || configDirty || hasActiveRipples()) {
-                    scheduleNextFrame()
-                }
-            } else if (!visible || (pausedForPowerSave && drewStaticOnce)) {
-                // Transition cleanly into idle (pause media + release frame rate vote + wrap clock)
-                drawOrSchedule(SystemClock.elapsedRealtimeNanos(), force = false)
+            when {
+                !running -> stopLoopOnThread()
+                !visible || (pausedForPowerSave && !needsStill()) -> sleep()
+                contentDirty || sizeChanged || configDirty || mediaPaused -> scheduleNextFrame(immediate = true)
             }
         }
 
         try {
             EGL14.eglSwapInterval(eglDisplay, 1)
             renderer.setCallbackHandler(handler) {
-                contentDirty = true
-                wake()
+                if (visible && !pausedForPowerSave) {
+                    contentDirty = true
+                    scheduleNextFrame(immediate = true)
+                }
             }
             renderer.initGl()
             renderer.setSize(surfaceWidth, surfaceHeight)
-            applySurfaceFrameRate(desiredVoteFps())
             if (!running) return
-            drawOrSchedule(SystemClock.elapsedRealtimeNanos(), force = true)
-            if (running) {
-                Looper.loop()
-            }
+            if (visible) scheduleNextFrame(immediate = true) else sleep()
+            if (running) Looper.loop()
         } catch (t: Throwable) {
             Log.e(TAG, "Render loop crashed ($nameTag)", t)
         } finally {
@@ -499,19 +523,10 @@ class EglRenderThread(
             renderHandler = null
             looperRef = null
             runCatching { applySurfaceFrameRate(0f) }
+            runCatching { clearFence() }
             runCatching { renderer.release() }
             releaseEgl()
-            runCatching { onStopped?.invoke() }
         }
-    }
-
-    private fun hasActiveRipples(): Boolean {
-        synchronized(rippleLock) {
-            for (i in 0 until 4) {
-                if (rStrength[i] > 0.001f) return true
-            }
-        }
-        return false
     }
 
     private fun initEgl(): Boolean {
@@ -577,7 +592,5 @@ class EglRenderThread(
         private const val TAG = "EglRenderThread"
         private const val CLOCK_START_SEC = 2.4
         private const val CLOCK_WRAP_SEC = 1800.0
-        private const val PHOTO_IDLE_DELAY_NS = 1_500_000_000L
-        private const val PHOTO_IDLE_FPS = 20
     }
 }

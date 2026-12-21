@@ -101,10 +101,14 @@ object AtelierShaders {
             float v0 = q0.y / m.w;
             float vd = qd.y / m.w;
             float tMax = (hMax - P.z) / max(L.z, 0.02);
+            // Most desk rays never intersect the paper's footprint.
+            vec2 qEnd = q0 + qd * tMax;
+            vec2 extent = vec2(SHEET_U * m.x + 0.5 * m.z, SHEET_V * m.w);
+            if (any(greaterThan(min(q0, qEnd), extent)) || any(lessThan(max(q0, qEnd), -extent))) return 1.0;
             float sh = 1.0;
             float t = 0.0;
             for (int i = 0; i < 10; i++) {
-                if (t >= tMax) break;
+                if (t >= tMax || sh <= 0.0) break;
                 float v = v0 + vd * t;
                 float slopeSign = mod(v + (vd >= 0.0 ? 1e-4 : -1e-4), 2.0) < 1.0 ? 1.0 : -1.0;
                 float u = (q0.x + qd.x * t - m.z * (tri(v) - 0.5)) / m.x;
@@ -261,6 +265,39 @@ object AtelierShaders {
             float u = s.x;
             float v = s.y;
             float pw = tHit * px / focal;
+            // Signed distance to the sheet outline in world units, positive on the paper.
+            float dEdge = min((SHEET_U - abs(u)) * m.x, (SHEET_V - abs(v)) * m.w) * cell;
+            float onPaper = smoothstep(-0.7, 0.7, dEdge / max(pw, 1e-5));
+
+            // Warm desk lamp low on the left, raking across the pleats; tilt swings it round the
+            // sheet on a fixed radius, so the light sweeps the folds without flaring.
+            float lampAz = 2.82 - par.x * 0.35 + 0.08 * sin(t * 0.041);
+            vec3 lampP = vec3(1.12 * cos(lampAz), 1.12 * sin(lampAz), 0.50 + par.y * 0.10 + 0.04 * sin(t * 0.029));
+            vec3 Lv = lampP - P;
+            float lampD = length(Lv);
+            vec3 L = Lv / lampD;
+            float cone = smoothstep(0.62, 0.95, dot(-L, normalize(vec3(0.10, 0.0, 0.0) - lampP)));
+            float fall = 2.0 / (1.0 + lampD * lampD * 0.9);
+            vec3 lampCol = mix(uPrimary, vec3(1.0, 0.95, 0.88), 0.35);
+            vec3 key = lampCol * fall * (0.10 + 0.90 * cone);
+
+            float shadow = sheetShadow(P, L, m, cell, amp, hMax);
+
+            vec3 amb = uBg * 1.1 + vec3(0.040, 0.038, 0.036);
+            vec3 tableCol = vec3(0.0);
+            if (onPaper < 1.0 && edgeFace < 0.5) {
+                // Dark desk with a faint grain, lit by the same lamp and carrying the sheet's shadow.
+                float grain = noise(P.xy * vec2(2.5, 30.0) + 3.0) * 0.6 + noise(P.xy * 9.0) * 0.4;
+                vec3 tableAlb = uBg * 0.8 + vec3(0.075, 0.060, 0.050) * (0.8 + 0.4 * grain);
+                tableCol = tableAlb * (key * max(L.z, 0.0) * shadow * 1.4 + amb * 1.2);
+                if (onPaper <= 0.0) {
+                    tableCol = mix(tableCol, uBg * 0.30, smoothstep(2.9, 5.0, tHit));
+                    tableCol += applyTouchRipples(sp) * 0.15;
+                    fragColor = vec4(finalizeColor(tableCol, pBase), 1.0);
+                    return;
+                }
+            }
+
             float su0 = hitSlope.x;
             float sv0 = hitSlope.y;
             vec2 g0 = (vec2(su0 / m.x, -su0 * sv0 * m.z / (m.x * m.w)) * (m.y * (1.0 + press))) * SHEET_ROT;
@@ -279,10 +316,6 @@ object AtelierShaders {
             float duy = (dqy.x - m.z * sv0 * dvy) / m.x;
             float fu = min(abs(dux) + abs(duy), 3.0 * pw / (m.x * cell));
             float fv = min(abs(dvx) + abs(dvy), 3.0 * pw / (m.w * cell));
-            // Signed distance to the sheet outline in world units, positive on the paper.
-            float dEdge = min((SHEET_U - abs(u)) * m.x, (SHEET_V - abs(v)) * m.w) * cell;
-            float onPaper = smoothstep(-0.7, 0.7, dEdge / max(pw, 1e-5));
-
             // Rounded creases: facet slopes box-filtered over the pixel footprint.
             float wu = max(fu * 1.3, 0.07);
             float wv = max(fv * 1.3, 0.07);
@@ -292,21 +325,7 @@ object AtelierShaders {
             vec3 n = normalize(vec3(-g, 1.0));
             vec3 nOpp = normalize(vec3(g, 1.0));
 
-            // Warm desk lamp low on the left, raking across the pleats; tilt swings it round the
-            // sheet on a fixed radius, so the light sweeps the folds without flaring.
-            float lampAz = 2.82 - par.x * 0.35 + 0.08 * sin(t * 0.041);
-            vec3 lampP = vec3(1.12 * cos(lampAz), 1.12 * sin(lampAz), 0.50 + par.y * 0.10 + 0.04 * sin(t * 0.029));
-            vec3 Lv = lampP - P;
-            float lampD = length(Lv);
-            vec3 L = Lv / lampD;
-            float cone = smoothstep(0.62, 0.95, dot(-L, normalize(vec3(0.10, 0.0, 0.0) - lampP)));
-            float fall = 2.0 / (1.0 + lampD * lampD * 0.9);
-            vec3 lampCol = mix(uPrimary, vec3(1.0, 0.95, 0.88), 0.35);
-            vec3 key = lampCol * fall * (0.10 + 0.90 * cone);
             vec3 V = -rd;
-
-            float shadow = sheetShadow(P, L, m, cell, amp, hMax);
-
             float ndl = dot(n, L);
             float diff = max(ndl, 0.0);
             float zN = clamp(P.z / max(amp, 1e-4), 0.0, 1.0);
@@ -323,14 +342,8 @@ object AtelierShaders {
 
             vec3 paper = mix(vec3(0.94, 0.92, 0.88), uAccent, 0.15) * (0.95 + 0.06 * fibre);
             vec3 fillCol = mix(vec3(dot(uSecondary, vec3(0.3333))), uSecondary, 0.75) * 0.10;
-            vec3 amb = uBg * 1.1 + vec3(0.040, 0.038, 0.036);
             vec3 paperCol = paper * (key * (diff * shadow + bounce + trans) + fillCol * fillN * ao + amb * ao);
             paperCol += key * sheen * shadow;
-
-            // Dark desk with a faint grain, lit by the same lamp and carrying the sheet's shadow.
-            float grain = noise(P.xy * vec2(2.5, 30.0) + 3.0) * 0.6 + noise(P.xy * 9.0) * 0.4;
-            vec3 tableAlb = uBg * 0.8 + vec3(0.075, 0.060, 0.050) * (0.8 + 0.4 * grain);
-            vec3 tableCol = tableAlb * (key * max(L.z, 0.0) * shadow * 1.4 + amb * 1.2);
 
             // The cut edge: lamp light glows through the paper into the pleat tunnels.
             float canopy = max(amp * tri(u), 1e-4);
@@ -530,7 +543,7 @@ object AtelierShaders {
                 float s = (HALF_H - P.y) / (2.0 * HALF_H);
                 float beta = spindleBeta(s, tw);
                 float psiA = atan(P.z, P.x);
-                float psiB = atan(-P.z, -P.x) + PI;
+                float psiB = psiA < 0.0 ? psiA + TAU : psiA;
                 float base = -beta - rotTop;
                 float v = (psiA + base) * THREADS / TAU + pluck;
                 float vAlt = (psiB + base) * THREADS / TAU + pluck;
@@ -540,19 +553,24 @@ object AtelierShaders {
                 float cov = threadCoverage(v, fw, min(w, 0.45));
                 float valid = step(0.0, th) * step(0.0, s) * step(s, 1.0);
 
-                float idx = floor(v + 0.5);
-                float angTop = (idx * TAU / THREADS) + rotTop;
-                vec3 pTop = vec3(RING_R * cos(angTop), HALF_H, RING_R * sin(angTop));
-                vec3 pBot = vec3(RING_R * cos(angTop + tw), -HALF_H, RING_R * sin(angTop + tw));
-                vec3 T = normalize(pBot - pTop);
-                float tl = dot(T, L);
-                float diffT = sqrt(max(1.0 - tl * tl, 0.0));
-                float th2 = dot(T, normalize(L + V));
-                float specT = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 64.0);
-                vec3 tint = threadTint(idx, fam);
-                float depthDim = (k < 2) ? 0.45 : 1.0;
-                vec3 c = (tint * (0.06 + 0.78 * diffT) + mix(tint, vec3(1.0), 0.18) * specT * 0.65) * depthDim;
-                layerCol[k] = c;
+                // Derivatives above require uniform flow. Skip the thread material
+                // after coverage is known, so empty space incurs no lighting cost.
+                layerCol[k] = vec3(0.0);
+                if (valid * cov > 0.0) {
+                    float idx = floor(v + 0.5);
+                    float angTop = (idx * TAU / THREADS) + rotTop;
+                    vec3 pTop = vec3(RING_R * cos(angTop), HALF_H, RING_R * sin(angTop));
+                    vec3 pBot = vec3(RING_R * cos(angTop + tw), -HALF_H, RING_R * sin(angTop + tw));
+                    vec3 T = normalize(pBot - pTop);
+                    float tl = dot(T, L);
+                    float diffT = sqrt(max(1.0 - tl * tl, 0.0));
+                    float th2 = dot(T, normalize(L + V));
+                    float specT = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 64.0);
+                    vec3 tint = threadTint(idx, fam);
+                    float depthDim = (k < 2) ? 0.45 : 1.0;
+                    vec3 c = (tint * (0.06 + 0.78 * diffT) + mix(tint, vec3(1.0), 0.18) * specT * 0.65) * depthDim;
+                    layerCol[k] = c;
+                }
                 layerA[k] = cov * valid;
             }
             col = mix(col, layerCol[0], clamp(layerA[0], 0.0, 1.0));
@@ -605,7 +623,7 @@ object AtelierShaders {
                 if (i >= uRippleCount) break;
                 vec4 tp = gTouch[i];
                 float front = length(p - tp.xy) - tp.z * 1.3;
-                h += AMP * 0.9 * tp.w * sin(front * 14.0) * exp(-abs(front) * 4.0) * exp(-tp.z * 1.3);
+                h += AMP * 0.9 * tp.w * sin(front * 14.0) * exp(-abs(front) * 4.0);
             }
             return h;
         }
@@ -662,6 +680,9 @@ object AtelierShaders {
             vec3 rd = normalize(fwd * focal + right * uv.x + up * uv.y);
             float pixAng = px / focal;
 
+            // Two opposing tides have the largest possible amplitude, 2 * 0.62.
+            float maxLift = AMP * 1.24;
+
             // Touches land on the bead plane and drop a ring wave into the field.
             for (int i = 0; i < 4; i++) {
                 gTouch[i] = vec4(0.0);
@@ -671,7 +692,9 @@ object AtelierShaders {
                 vec2 tuv = (r.xy - uOffset) / max(uZoom, 0.35) + vec2(0.0, lift);
                 vec3 trd = normalize(fwd * focal + right * tuv.x + up * tuv.y);
                 vec3 hp = ro + trd * (-ro.y / min(trd.y, -0.02));
-                gTouch[i] = vec4(hp.x, hp.z - zc, r.z, r.w);
+                float wave = r.w * exp(-r.z * 1.3);
+                gTouch[i] = vec4(hp.x, hp.z - zc, r.z, wave);
+                maxLift += AMP * 0.9 * wave;
             }
 
             vec3 L = normalize(vec3(-0.25, 0.92, 0.30));
@@ -708,21 +731,28 @@ object AtelierShaders {
                 float i = floor(X.x / SPACING + (NX - 1.0) * 0.5 + 0.5);
                 if (i < 0.0 || i > NX - 1.0) continue;
                 float bx = (i - (NX - 1.0) * 0.5) * SPACING;
+                float fpw = tz * pixAng;
+                float dw = abs(X.x - bx);
+                bool nearWire = dw < fpw + 0.0007;
+                // Project the sphere plus its anti-aliasing footprint onto this
+                // row's Z plane, before evaluating any wave or touch harmonics.
+                float span = (BEAD_R + fpw + 0.001) / max(rd.z - pixAng, 1e-4);
+                if (X.y < -maxLift - span) break;
+                if (X.y > maxLift + span && !nearWire) continue;
                 float hb = choir(vec2(bx, zj - zc), t);
                 vec3 c = vec3(bx, hb, zj);
                 float haze = smoothstep(2.8, 5.8, tz) * 0.85;
 
                 // Hairline suspension wire, fading into the dark above.
-                float fpw = tz * pixAng;
                 float above = X.y - hb;
-                if (above > BEAD_R * 0.6) {
-                    float dw = abs(X.x - c.x);
+                if (nearWire && above > BEAD_R * 0.6) {
                     float wa = clamp(0.0014 / fpw, 0.0, 0.18) * (1.0 - smoothstep(0.0, fpw, dw - 0.0007));
                     wa *= exp(-above * 3.5) * (1.0 - haze);
                     acc += (1.0 - alpha) * wa * wireCol;
                     alpha += (1.0 - alpha) * wa;
                 }
 
+                if (abs(above) > span) continue;
                 vec3 oc = c - ro;
                 float b = dot(oc, rd);
                 float d2 = max(dot(oc, oc) - b * b, 0.0);

@@ -42,11 +42,6 @@ object SystemSettingsHelper {
         return isAetherHomeActive(context)
     }
 
-    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return pm.isIgnoringBatteryOptimizations(context.packageName)
-    }
-
     fun isPowerSaveModeOn(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return pm.isPowerSaveMode
@@ -66,20 +61,6 @@ object SystemSettingsHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return startSafe(context, chooser)
-    }
-
-    fun openBatteryOptimizationDirect(context: Context): Boolean {
-        if (!isIgnoringBatteryOptimizations(context)) {
-            val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (startSafe(context, request)) return true
-        }
-        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return startSafe(context, list) || openAppInfo(context)
     }
 
     fun openAppInfo(context: Context): Boolean {

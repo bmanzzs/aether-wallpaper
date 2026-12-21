@@ -57,7 +57,6 @@ fun SetupScreen(
     homeWallpaper: WallpaperConfig,
     lockWallpaper: WallpaperConfig,
     hasSeparateLock: Boolean,
-    isBatteryUnrestricted: Boolean,
     isPowerSaveMode: Boolean,
     updateNote: String,
     needsLocalNetPermission: Boolean,
@@ -66,7 +65,6 @@ fun SetupScreen(
     onChangeHomeWallpaper: () -> Unit,
     onChangeLockWallpaper: () -> Unit,
     onOpenWallpaperPreview: () -> Unit,
-    onOpenBatterySettings: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onRequestLocalNet: () -> Unit,
@@ -79,9 +77,8 @@ fun SetupScreen(
 ) {
     val accent = LocalAetherAccent.current
     val scroll = rememberScrollState()
-    val completed = (if (isWallpaperActive) 1 else 0) + (if (isBatteryUnrestricted) 1 else 0)
     val readinessFrac by animateFloatAsState(
-        targetValue = (completed / 2f).coerceIn(0.08f, 1f),
+        targetValue = if (isWallpaperActive) 1f else 0.08f,
         animationSpec = AetherMotion.spatialGlide(),
         label = "setupProgress"
     )
@@ -145,15 +142,15 @@ fun SetupScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "Every button opens the exact Android setting for you.",
+                            text = "Choose your wallpaper and fine-tune battery use.",
                             color = AetherColors.TextSecondary,
                             fontSize = 13.sp
                         )
                     }
                     StatusBadge(
-                        text = if (completed == 2) "Ready" else "$completed / 2",
-                        toneColor = if (completed == 2) AetherColors.Mint else AetherColors.Amber,
-                        pulsing = completed == 2
+                        text = if (isWallpaperActive) "Ready" else "Set up",
+                        toneColor = if (isWallpaperActive) AetherColors.Mint else AetherColors.Amber,
+                        glow = isWallpaperActive
                     )
                 }
 
@@ -172,7 +169,7 @@ fun SetupScreen(
                             .clip(CircleShape)
                             .background(
                                 Brush.horizontalGradient(
-                                    if (completed == 2) listOf(accent.primary, AetherColors.Mint)
+                                    if (isWallpaperActive) listOf(accent.primary, AetherColors.Mint)
                                     else listOf(AetherColors.Amber, accent.primary)
                                 )
                             )
@@ -268,27 +265,14 @@ fun SetupScreen(
                 onClick = onOpenWallpaperPreview
             )
 
-            // Step 2
             SetupStepCard(
                 stepNumber = "2",
-                title = "Keep Running Smoothly",
-                description = "On Galaxy phones, allow unrestricted background battery so One UI never pauses or stutters your wallpaper.",
-                statusText = if (isBatteryUnrestricted) "Unrestricted" else "Recommended",
-                done = isBatteryUnrestricted,
-                icon = AetherIconKind.BATTERY,
-                buttonLabel = if (isBatteryUnrestricted) "Review Battery Setting" else "Set Battery to Unrestricted",
-                onClick = onOpenBatterySettings
-            )
-
-            // Step 3 (Optional)
-            SetupStepCard(
-                stepNumber = "3",
-                title = "App Info & Permissions",
-                description = "Aether needs zero permanent storage permission. Network access is only used to check your own server for updates.",
+                title = "Battery & permissions",
+                description = "In App info, open Battery and keep Optimized selected. Aether sleeps when hidden and needs no battery exemption.",
                 statusText = "Optional",
                 done = true,
                 neutralBadge = true,
-                icon = AetherIconKind.GEAR,
+                icon = AetherIconKind.BATTERY,
                 buttonLabel = "Open App Info",
                 onClick = onOpenAppInfo
             )
@@ -307,7 +291,7 @@ fun SetupScreen(
                         letterSpacing = (-0.2).sp
                     )
                     Text(
-                        text = "Frame rate target",
+                        text = "Frame rate limit",
                         color = AetherColors.TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -324,7 +308,7 @@ fun SetupScreen(
                     )
 
                     Text(
-                        text = "Shader resolution",
+                        text = "Shader resolution limit",
                         color = AetherColors.TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -340,11 +324,16 @@ fun SetupScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Try 60 fps and Smart for everyday use. After a few seconds without touch, scenes ease to 30 fps or less. Heavy scenes use fewer pixels to keep your phone responsive.",
+                        color = AetherColors.TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
 
                     GlassSettingToggleRow(
                         title = "Auto-cool under heat",
-                        subtitle = "Briefly eases 120 Hz if your phone warms up, then restores it",
+                        subtitle = "Reduces rendering work as your phone heats up",
                         checked = preferences.adaptiveThermal,
                         onCheckedChange = {
                             onUpdatePreferences(preferences.copy(adaptiveThermal = it))
@@ -368,7 +357,7 @@ fun SetupScreen(
                     )
                     GlassSettingToggleRow(
                         title = "Tilt parallax",
-                        subtitle = "Subtle 3D depth shift as you tilt your phone",
+                        subtitle = "Turn off to save power from motion sensing",
                         checked = preferences.tiltParallaxEnabled,
                         onCheckedChange = {
                             onUpdatePreferences(preferences.copy(tiltParallaxEnabled = it))

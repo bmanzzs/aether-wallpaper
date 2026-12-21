@@ -52,10 +52,11 @@ object UpdateNotices {
             )
         }
         val js = ctx.getSystemService(JobScheduler::class.java)
-        if (js.getPendingJob(JOB) == null) {
+        if (js.getPendingJob(JOB)?.isRequireBatteryNotLow != true) {
             val result = js.schedule(
                 JobInfo.Builder(JOB, ComponentName(ctx, UpdateCheckJob::class.java))
                     .setPeriodic(CHECK_INTERVAL_MS)
+                    .setRequiresBatteryNotLow(true)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true)
                     .build()

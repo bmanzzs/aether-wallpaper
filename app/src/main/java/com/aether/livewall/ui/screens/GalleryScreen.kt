@@ -167,7 +167,8 @@ fun GalleryScreen(
     activeHomeId: String,
     activeLockId: String,
     isLiveWallpaperActive: Boolean,
-    setupStepsDone: Int,
+    paused: Boolean,
+    thermalLimit: Int,
     targetFps: Int,
     shaderScale: Float,
     ripplesEnabled: Boolean,
@@ -196,6 +197,8 @@ fun GalleryScreen(
                 config = selected,
                 targetFps = targetFps,
                 shaderScale = shaderScale,
+                paused = paused,
+                thermalLimit = thermalLimit,
                 interactiveRipples = ripplesEnabled,
                 modifier = Modifier.fillMaxSize()
             )
@@ -267,17 +270,17 @@ fun GalleryScreen(
                 }
 
                 Box(modifier = Modifier.tactilePress(onClick = onOpenSetup)) {
-                    if (isLiveWallpaperActive && setupStepsDone >= 2) {
+                    if (isLiveWallpaperActive) {
                         StatusBadge(
-                            text = "Live · ${targetFps}Hz",
+                            text = if (paused) "Paused" else "Live · Auto",
                             toneColor = AetherColors.Mint,
-                            pulsing = true
+                            glow = true
                         )
                     } else {
                         StatusBadge(
-                            text = if (isLiveWallpaperActive) "Finish setup" else "Setup · $setupStepsDone/2",
+                            text = "Set up",
                             toneColor = AetherColors.Amber,
-                            pulsing = true
+                            glow = true
                         )
                     }
                 }
@@ -358,9 +361,9 @@ fun GalleryScreen(
                                 val onHome = item.id == activeHomeId
                                 val onLock = item.id == activeLockId
                                 when {
-                                    onHome && onLock -> StatusBadge(text = "Home & Lock", toneColor = AetherColors.Mint, pulsing = true)
-                                    onHome -> StatusBadge(text = "Home", toneColor = AetherColors.Cyan, pulsing = true)
-                                    onLock -> StatusBadge(text = "Lock", toneColor = AetherColors.Violet, pulsing = true)
+                                    onHome && onLock -> StatusBadge(text = "Home & Lock", toneColor = AetherColors.Mint, glow = true)
+                                    onHome -> StatusBadge(text = "Home", toneColor = AetherColors.Cyan, glow = true)
+                                    onLock -> StatusBadge(text = "Lock", toneColor = AetherColors.Violet, glow = true)
                                 }
                             }
                         }

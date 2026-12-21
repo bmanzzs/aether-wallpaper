@@ -21,6 +21,8 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -39,7 +41,7 @@ object ThumbnailRenderer {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
-    private val glExecutor = Executors.newSingleThreadExecutor { runnable ->
+    private val glExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "AetherThumbGL").apply { isDaemon = true }
     }
 
@@ -53,6 +55,7 @@ object ThumbnailRenderer {
     private var pbufferHeight = 0
     private var sharedRenderer: AetherSceneRenderer? = null
     private val emptyRipples = FloatArray(16)
+    private var cleanup: ScheduledFuture<*>? = null
 
     fun cacheKey(config: WallpaperConfig): String =
         "${VERSION_PREFIX}${config.id}_${config.kind.id}_${config.shaderKind.id}_${config.paletteId}_${config.intensity}_${config.dim}_${config.vignette}_${config.posX}_${config.posY}_${config.zoom}_${config.mediaThumbPath}"
@@ -95,26 +98,26 @@ object ThumbnailRenderer {
             }
         }
 
-        val rendered = runCatching {
-            glExecutor.submit(Callable<Bitmap?> {
-                // Re-check inside single-threaded queue in case another card just finished it.
-                getCached(config)?.let { return@Callable it }
-                if (diskFile.isFile && diskFile.length() > 0L) {
-                    BitmapFactory.decodeFile(diskFile.absolutePath)?.let {
-                        memoryCache.put(key, it)
-                        return@Callable it
-                    }
-                }
-                val bmp = renderShaderOnGlThread(config, width, height) ?: return@Callable null
-                saveDiskThumb(bmp, diskFile)
-                memoryCache.put(key, bmp)
-                bmp
-            }).get()
-        }.onFailure {
-            Log.w(TAG, "Thumbnail job failed for ${config.id}", it)
-        }.getOrNull()
-
-        return rendered
+        val future = glExecutor.submit(Callable<Bitmap?> {
+            getCached(config)?.let { return@Callable it }
+            val bitmap = renderShaderOnGlThread(config, width, height) ?: return@Callable null
+            // Keep the pbuffer for scrolling, not for the lifetime of the wallpaper service.
+            cleanup?.cancel(false)
+            cleanup = glExecutor.schedule({ releaseSharedEgl() }, 10L, TimeUnit.SECONDS)
+            memoryCache.put(key, bitmap)
+            saveDiskThumb(bitmap, diskFile)
+            bitmap
+        })
+        return try {
+            future.get()
+        } catch (_: InterruptedException) {
+            // A card that scrolled away no longer needs to start an expensive shader compile.
+            future.cancel(false)
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Thumbnail job failed for ${config.id}", e)
+            null
+        }
     }
 
     private fun pruneOldDiskCacheIfNeeded(dir: File) {
@@ -253,8 +256,7 @@ object ThumbnailRenderer {
                 dtSec = 0.016f,
                 shaderScale = 1.0f
             )
-            GLES30.glFinish()
-
+            // glReadPixels already synchronizes this single pbuffer read.
             val pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
             GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
 

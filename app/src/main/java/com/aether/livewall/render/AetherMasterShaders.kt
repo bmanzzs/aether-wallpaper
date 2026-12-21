@@ -68,46 +68,50 @@ object AetherMasterShaders {
             float planeHaze = exp(-abs(q.y) * 4.2) * exp(-r * 1.4);
             col += mix(uSecondary, uPrimary, 0.35) * planeHaze * 0.14;
 
-            // 1. Gravitationally-lensed upper & lower halo arcs (skip 8-octave noise in empty black sky!)
-            float angHalo = atan(q.y, q.x);
-            float rBend = length(vec2(q.x * 0.92, q.y * 1.02));
-            float bandTop = exp(-pow(max((rBend - rHole * 1.32) * 14.5, 0.0), 1.55)) * smoothstep(-0.04, 0.12, q.y);
-            float bandBot = exp(-pow(max((rBend - rHole * 1.24) * 17.5, 0.0), 1.55)) * smoothstep(0.04, -0.10, q.y);
-            float haloOuter = exp(-pow(max((rBend - rHole * 1.62) * 7.8, 0.0), 1.6)) * smoothstep(-0.05, 0.18, abs(q.y));
-            float haloEnv = bandTop + bandBot + haloOuter;
             float doppler = mix(0.48, 1.55, smoothstep(0.45, -0.45, q.x));
             vec3 hotCol = mix(uAccent, vec3(1.0, 0.97, 0.92), 0.58);
-            vec3 warmCol = mix(uSecondary, uPrimary, 0.55);
+            float rBend = length(vec2(q.x * 0.92, q.y * 1.02));
+            // Even the widest halo is below its 0.004 threshold beyond this radius.
+            if (r <= rHole * 0.955) {
+                col = vec3(0.0);
+            } else if (rBend < 0.64) {
+                // 1. Gravitationally-lensed upper & lower halo arcs (skip 8-octave noise in empty black sky!)
+                float bandTop = exp(-pow(max((rBend - rHole * 1.32) * 14.5, 0.0), 1.55)) * smoothstep(-0.04, 0.12, q.y);
+                float bandBot = exp(-pow(max((rBend - rHole * 1.24) * 17.5, 0.0), 1.55)) * smoothstep(0.04, -0.10, q.y);
+                float haloOuter = exp(-pow(max((rBend - rHole * 1.62) * 7.8, 0.0), 1.6)) * smoothstep(-0.05, 0.18, abs(q.y));
+                float haloEnv = bandTop + bandBot + haloOuter;
+                vec3 warmCol = mix(uSecondary, uPrimary, 0.55);
 
-            if (haloEnv > 0.004 && r > rHole * 0.92) {
-                float haloStreaks = diskNoise(rBend * 1.65, angHalo + 1.2, t * 0.85);
-                vec3 haloCol = mix(warmCol, hotCol, clamp(haloStreaks * 0.85 + (doppler - 0.5) * 0.45, 0.0, 1.0));
-                col += haloCol * (bandTop * 1.15 + bandBot * 0.82) * (0.45 + 0.78 * haloStreaks) * doppler;
-                col += mix(uSecondary, uPrimary, 0.4) * haloOuter * (0.35 + 0.65 * haloStreaks) * 0.46;
+                if (haloEnv > 0.004) {
+                    float angHalo = atan(q.y, q.x);
+                    float haloStreaks = diskNoise(rBend * 1.65, angHalo + 1.2, t * 0.85);
+                    vec3 haloCol = mix(warmCol, hotCol, clamp(haloStreaks * 0.85 + (doppler - 0.5) * 0.45, 0.0, 1.0));
+                    col += haloCol * (bandTop * 1.15 + bandBot * 0.82) * (0.45 + 0.78 * haloStreaks) * doppler;
+                    col += mix(uSecondary, uPrimary, 0.4) * haloOuter * (0.35 + 0.65 * haloStreaks) * 0.46;
+                }
+
+                // 2. Crisp razor Einstein photon ring hugging the event horizon
+                float photon = exp(-pow(max(abs(r - rHole * 1.025) * 120.0, 0.0), 1.3));
+                float photonSoft = exp(-pow(max(abs(r - rHole * 1.05) * 32.0, 0.0), 1.45));
+                vec3 photonCol = mix(uPrimary, hotCol, smoothstep(0.3, -0.3, q.x));
+                col += photonCol * photon * 1.65 + uPrimary * photonSoft * 0.52 * doppler;
+
+                // 3. Punch out pure pitch-black event horizon shadow (back disk behind it stays occluded!)
+                float shadow = smoothstep(rHole * 1.015, rHole * 0.955, r);
+                col = mix(col, vec3(0.0), shadow);
             }
-
-            // 2. Crisp razor Einstein photon ring hugging the event horizon
-            float photon = exp(-pow(max(abs(r - rHole * 1.025) * 120.0, 0.0), 1.3));
-            float photonSoft = exp(-pow(max(abs(r - rHole * 1.05) * 32.0, 0.0), 1.45));
-            vec3 photonCol = mix(uPrimary, hotCol, smoothstep(0.3, -0.3, q.x));
-            col += photonCol * photon * 1.65 + uPrimary * photonSoft * 0.52 * doppler;
-
-            // 3. Punch out pure pitch-black event horizon shadow (back disk behind it stays occluded!)
-            float shadow = smoothstep(rHole * 1.015, rHole * 0.955, r);
-            col = mix(col, vec3(0.0), shadow);
 
             // 4. Foreground horizontal accretion disk (skip plasma noise outside disk band!)
             if (abs(q.y) < 0.22) {
                 vec2 dq = vec2(q.x, q.y * 5.8);
                 float dr = length(dq);
-                float diskAngle = atan(dq.y, dq.x);
                 float inFront = smoothstep(-0.025, 0.015, -q.y);
                 float wingMask = smoothstep(rHole * 0.78, rHole * 1.18, dr)
                     * exp(-max(dr - rHole * 1.15, 0.0) * 3.1)
                     * exp(-abs(q.y) * (24.0 / (1.0 + dr * 1.2)));
                 float diskProfile = mix(wingMask * smoothstep(rHole * 0.96, rHole * 1.14, abs(q.x)), wingMask, inFront);
                 if (diskProfile > 0.003) {
-                    float turb = diskNoise(dr, diskAngle, t * 1.1);
+                    float turb = diskNoise(dr, atan(dq.y, dq.x), t * 1.1);
                     float ridge = 0.52 + 0.48 * sin(dr * 48.0 - t * 2.2 + turb * 5.5);
                     vec3 dCol = mix(uSecondary * 0.85, uPrimary, smoothstep(0.18, 0.68, turb));
                     dCol = mix(dCol, hotCol, clamp(smoothstep(0.45, 0.92, turb * ridge) * doppler * 0.78, 0.0, 1.0));
@@ -175,15 +179,16 @@ object AetherMasterShaders {
             pj = mat2(cs, -sn, sn, cs) * pj;
 
             // 1. Seven flowing translucent silk tentacles (skipped completely outside jellyfish column!)
-            if (pj.y < 0.02 && pj.y > -1.16 && abs(pj.x) < 0.42) {
+            float below = -pj.y - 0.04;
+            if (below > -0.02 && below < 0.86 && abs(pj.x) < 0.42) {
                 vec3 tentCol = vec3(0.0);
                 for (int i = 0; i < 7; i++) {
                     float fi = float(i) - 3.0;
                     float norm = fi / 3.0;
                     float anchorX = norm * 0.175 * (1.0 + pulse * 0.08);
-                    float below = -pj.y - 0.04;
-                    if (below < -0.02 || below > 1.08) continue;
-                    float reach = clamp(below / (0.86 - abs(norm) * 0.18), 0.0, 1.0);
+                    float span = 0.86 - abs(norm) * 0.18;
+                    if (below >= span) continue;
+                    float reach = max(below / span, 0.0);
                     float env = smoothstep(-0.02, 0.04, below) * pow(max(1.0 - reach, 0.0), 1.35);
                     float sway = sin(below * (7.5 + abs(fi) * 0.9) - swimPhase * 1.45 + fi * 1.15) * (0.022 + below * 0.068)
                         + sin(below * 3.8 - t * 0.9 + fi * 0.7) * 0.028 * reach;
@@ -205,23 +210,25 @@ object AetherMasterShaders {
             float outerGlow = exp(-max(d, 0.0) * 14.0);
             float rim = exp(-abs(d) * 78.0);
 
-            // Inner glowing horseshoe bioluminescent organs & radial rib veins
-            float ang = atan(pj.y + 0.05, pj.x);
-            float ribFreq = 18.0;
-            float ribs = pow(max(0.5 + 0.5 * sin(ang * ribFreq), 0.0), 5.0);
-            float ribWave = 0.5 + 0.5 * sin(length(pj) * 14.0 - swimPhase * 2.0);
-            float coreOrgan = exp(-length((pj - vec2(0.0, 0.02)) * vec2(1.4, 1.8)) * 9.5);
-            float bellSpec = exp(-length((pj - vec2(-0.08, 0.085)) * vec2(1.3, 2.2)) * 12.0);
-
             vec3 bellGrad = mix(uSecondary, uPrimary, smoothstep(-0.08, 0.16, pj.y));
-            vec3 insideCol = bellGrad * (0.28 + 0.52 * ribs * ribWave)
-                + mix(uAccent, vec3(1.0), 0.45) * coreOrgan * (0.75 + 0.35 * sin(swimPhase))
-                + vec3(0.92, 0.98, 1.0) * bellSpec * 0.52;
-            vec3 rimCol = mix(uPrimary, uAccent, smoothstep(-0.08, 0.12, pj.y + sin(ang * 2.0 + t) * 0.06));
-
             col += bellGrad * outerGlow * 0.40;
-            col = mix(col, insideCol, bellMask * 0.86);
-            col += mix(rimCol, vec3(1.0), 0.32) * rim * 1.15;
+            if (d < 0.125) {
+                // Inner glowing horseshoe bioluminescent organs & radial rib veins
+                float ang = atan(pj.y + 0.05, pj.x);
+                float ribFreq = 18.0;
+                float ribs = pow(max(0.5 + 0.5 * sin(ang * ribFreq), 0.0), 5.0);
+                float ribWave = 0.5 + 0.5 * sin(length(pj) * 14.0 - swimPhase * 2.0);
+                float coreOrgan = exp(-length((pj - vec2(0.0, 0.02)) * vec2(1.4, 1.8)) * 9.5);
+                float bellSpec = exp(-length((pj - vec2(-0.08, 0.085)) * vec2(1.3, 2.2)) * 12.0);
+
+                vec3 insideCol = bellGrad * (0.28 + 0.52 * ribs * ribWave)
+                    + mix(uAccent, vec3(1.0), 0.45) * coreOrgan * (0.75 + 0.35 * sin(swimPhase))
+                    + vec3(0.92, 0.98, 1.0) * bellSpec * 0.52;
+                vec3 rimCol = mix(uPrimary, uAccent, smoothstep(-0.08, 0.12, pj.y + sin(ang * 2.0 + t) * 0.06));
+
+                col = mix(col, insideCol, bellMask * 0.86);
+                col += mix(rimCol, vec3(1.0), 0.32) * rim * 1.15;
+            }
 
             // Rising luminous micro-bubbles & ocean plankton specks
             vec2 bu = (pBase + par * 0.55) * 5.6;
@@ -244,60 +251,65 @@ object AetherMasterShaders {
     """.trimIndent()
 
     /**
-     * 3. Shattered Prism: Real-Time Raymarched 3D Crystal Monolith
+     * 3. Shattered Prism: Ray-traced 3D Crystal Monolith
      * Floating faceted octahedron-prism with orbital crystal shards, studio Fresnel reflection,
      * rainbow chromatic edge dispersion, glowing internal caustic core, and soft shadow aura.
      */
     val PRISM_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        mat2 rot2(float a) {
+        mat3 rotateXZ(float a) {
             float c = cos(a), s = sin(a);
-            return mat2(c, -s, s, c);
+            return mat3(c,0,s, 0,1,0, -s,0,c);
         }
 
-        float sdOctahedron(vec3 p, float s) {
-            p = abs(p);
-            float m = p.x + p.y + p.z - s;
-            vec3 q;
-            if (3.0 * p.x < m) q = p.xyz;
-            else if (3.0 * p.y < m) q = p.yzx;
-            else if (3.0 * p.z < m) q = p.zxy;
-            else return m * 0.57735027;
-            float k = clamp(0.5 * (q.z - q.y + s), 0.0, s);
-            return length(vec3(q.x, q.y - s + k, q.z - k));
+        mat3 rotateXY(float a) {
+            float c = cos(a), s = sin(a);
+            return mat3(c,s,0, -s,c,0, 0,0,1);
         }
 
-        float mapScene(vec3 p, float t, out float isShard) {
-            // Hero levitating stretched crystal monolith, sized cleanly for portrait framing
-            vec3 hp = p - vec3(0.0, sin(t * 0.85) * 0.038, 0.0);
-            hp.xz *= rot2(t * 0.36 + uParallax.x * 0.75);
-            hp.xy *= rot2(sin(t * 0.28) * 0.14 + uParallax.y * 0.35);
-            vec3 scaled = vec3(hp.x * 1.18, hp.y * 0.74, hp.z * 1.18);
-            float mainCrystal = sdOctahedron(scaled, 0.33) * 0.86;
+        mat3 rotateYZ(float a) {
+            float c = cos(a), s = sin(a);
+            return mat3(1,0,0, 0,c,s, 0,-s,c);
+        }
 
-            // Three smaller orbiting diamond shards kept cleanly inside frame
-            float shards = 10.0;
-            for (int i = 0; i < 3; i++) {
-                float fi = float(i);
-                float a = t * (0.48 + fi * 0.11) + fi * 2.094395;
-                float rad = 0.44 + sin(t * 0.55 + fi * 1.7) * 0.04;
-                vec3 sp = p - vec3(cos(a) * rad, sin(a * 1.3 + fi) * 0.17, sin(a) * rad * 0.50);
-                sp.xz *= rot2(t * 1.1 + fi);
-                sp.yz *= rot2(t * 0.75 - fi);
-                float sd = sdOctahedron(sp, 0.056 + fi * 0.010);
-                shards = min(shards, sd);
+        // An octahedron is the intersection of four pairs of parallel planes.
+        vec4 facetPairs(vec3 p) {
+            return p.x + vec4(p.y, p.y, -p.y, -p.y) + vec4(p.z, -p.z, p.z, -p.z);
+        }
+
+        void crystal(vec3 ro, vec3 rd, mat3 toLocal, float size, float shard,
+                     inout float best, inout float closest, inout vec3 normal, inout float isShard) {
+            vec3 o = toLocal * ro;
+            vec3 d = toLocal * rd;
+            vec4 q = facetPairs(o);
+            vec4 v = facetPairs(d);
+            v = mix(v, vec4(1e-6), lessThan(abs(v), vec4(1e-6)));
+            vec4 ta = (-size - q) / v;
+            vec4 tb = ( size - q) / v;
+            vec4 lo = min(ta, tb);
+            vec4 hi = max(ta, tb);
+            float enter = max(max(lo.x, lo.y), max(lo.z, lo.w));
+            float leave = min(min(hi.x, hi.y), min(hi.z, hi.w));
+            if (enter <= leave && enter > 0.0) {
+                if (enter < best) {
+                    best = enter;
+                    isShard = shard;
+                    // Smooth the sign of the facet gradient across a narrow bevel.
+                    vec3 g = clamp((o + d * enter) / 0.0025, -1.0, 1.0);
+                    normal = normalize(g * toLocal);
+                }
+            } else if (best > 4.2) {
+                // Approximate the halo by the distance to the three diamond
+                // cross sections. Each is a line segment in its first quadrant.
+                vec3 t = -o / mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
+                vec3 a = abs(o.yzx + d.yzx * t);
+                vec3 b = abs(o.zxy + d.zxy * t);
+                vec3 k = clamp(0.5 * (a - b + size), 0.0, size);
+                vec3 r = a - k;
+                vec3 s = b - (size - k);
+                vec3 d2 = r * r + s * s;
+                float halo = sqrt(min(d2.x, min(d2.y, d2.z)));
+                closest = min(closest, halo * mix(0.86, 1.0, shard));
             }
-            isShard = step(shards, mainCrystal);
-            return min(mainCrystal, shards);
-        }
-
-        vec3 calcNormal(vec3 p, float t) {
-            vec2 e = vec2(0.0025, 0.0);
-            float dummy;
-            return normalize(vec3(
-                mapScene(p + e.xyy, t, dummy) - mapScene(p - e.xyy, t, dummy),
-                mapScene(p + e.yxy, t, dummy) - mapScene(p - e.yxy, t, dummy),
-                mapScene(p + e.yyx, t, dummy) - mapScene(p - e.yyx, t, dummy)
-            ));
         }
 
         void main() {
@@ -319,34 +331,38 @@ object AetherMasterShaders {
             float beam3 = exp(-abs(screenP.y) * 32.0) * exp(-abs(screenP.x) * 2.6);
             col += uPrimary * beam1 * 0.40 + uAccent * beam2 * 0.30 + mix(uSecondary, vec3(1.0), 0.35) * beam3 * 0.32;
 
-            // Analytic bounding-sphere early-out skips ALL raymarching across ~65% of empty screen!
+            // Reject rays outside the complete cluster before testing individual crystals.
             float b = dot(ro, rd);
             float c = dot(ro, ro) - 0.68 * 0.68;
             float disc = b * b - c;
             float closestDist = 9.0;
-            bool hit = false;
             float hitShard = 0.0;
-            float dist = 0.0;
+            float dist = 9.0;
+            vec3 n = vec3(0.0);
             if (disc > 0.0) {
-                float sq = sqrt(disc);
-                dist = max(-b - sq, 0.0);
-                float tEnd = min(-b + sq, 4.2);
-                for (int i = 0; i < 32; i++) {
-                    vec3 p = ro + rd * dist;
-                    float d = mapScene(p, t, hitShard);
-                    closestDist = min(closestDist, d);
-                    if (d < 0.0016) { hit = true; break; }
-                    if (dist > tEnd) break;
-                    dist += d;
+                mat3 scale = mat3(1.18,0,0, 0,0.74,0, 0,0,1.18);
+                mat3 hero = scale * rotateXY(sin(t * 0.28) * 0.14 + uParallax.y * 0.35)
+                                  * rotateXZ(t * 0.36 + uParallax.x * 0.75);
+                crystal(ro - vec3(0.0, sin(t * 0.85) * 0.038, 0.0), rd, hero, 0.33,
+                        0.0, dist, closestDist, n, hitShard);
+
+                for (int i = 0; i < 3; i++) {
+                    float fi = float(i);
+                    float a = t * (0.48 + fi * 0.11) + fi * 2.094395;
+                    float rad = 0.44 + sin(t * 0.55 + fi * 1.7) * 0.04;
+                    vec3 center = vec3(cos(a) * rad, sin(a * 1.3 + fi) * 0.17, sin(a) * rad * 0.50);
+                    mat3 spin = rotateYZ(t * 0.75 - fi) * rotateXZ(t * 1.1 + fi);
+                    crystal(ro - center, rd, spin, 0.056 + fi * 0.010,
+                            1.0, dist, closestDist, n, hitShard);
                 }
             }
 
             // Soft luminous halo hugging the crystal perimeter
             col += mix(uPrimary, uSecondary, 0.45) * exp(-closestDist * 18.0) * 0.28;
 
-            if (hit) {
+            float edgeLine = clamp(length(fwidth(n)) * 2.2, 0.0, 1.0);
+            if (dist < 4.2) {
                 vec3 p = ro + rd * dist;
-                vec3 n = calcNormal(p, t);
                 vec3 v = -rd;
                 vec3 l1 = normalize(vec3(-0.72 + uParallax.x * 0.55, 0.82 + uParallax.y * 0.4, 0.82));
                 vec3 l2 = normalize(vec3(0.85 - uParallax.x * 0.45, -0.45, 0.65));
@@ -364,7 +380,6 @@ object AetherMasterShaders {
                 // Deep jewel smoked glass base + radiant inner core heart + crisp glowing facet edges
                 float coreGlow = exp(-length(p.xy) * 5.6) * (1.0 - hitShard * 0.3);
                 float innerFace = 0.5 + 0.5 * dot(n, normalize(vec3(sin(t), cos(t * 0.8), 0.5)));
-                float edgeLine = clamp(length(fwidth(n)) * 2.2, 0.0, 1.0);
                 float facetRim = smoothstep(0.28, 0.82, edgeLine);
 
                 col = uBg * 0.28
@@ -418,7 +433,8 @@ object AetherMasterShaders {
                 vec2 drift = vec2(sin(t * 0.18 + fi) * 0.016, cos(t * 0.14 + fi * 1.4) * 0.014);
                 float d = length(uv - (vec2(bx, by) + drift));
                 float disc = smoothstep(size, size * 0.12, d);
-                float rim = exp(-pow(max(abs(d - size * 0.84) / max(size * 0.08, 1e-4), 0.0), 2.0)) * 0.35;
+                float edge = (d / size - 0.84) * 12.5;
+                float rim = exp(-edge * edge) * 0.35;
                 float sel = fract(fi * 0.38196);
                 vec3 c = (sel < 0.36) ? uPrimary : ((sel < 0.68) ? uAccent : uSecondary);
                 float pulse = 0.72 + 0.28 * sin(t * (0.45 + fract(fi * 0.7) * 0.7) + fi * 2.1);
@@ -472,14 +488,13 @@ object AetherMasterShaders {
             vec2 refractVec = d1.xy * 0.24 + d2.xy * 0.14 + fp * staticDrop * 0.04;
             float dropCov = clamp(max(max(d1.z, d2.z * 0.85), staticDrop * 0.65), 0.0, 1.0);
 
-            // Sample bokeh ONCE outside raindrops (cuts nearly half of Neon Rain's GPU cost!)
+            // Fold the two exposure-weighted samples into one lens displacement.
+            // The background varies slowly over a droplet, so keep the first-order
+            // refraction and avoid a second 18-light pass through wet pixels.
             vec2 bgUv = pBase + par * 0.35;
-            vec3 glassCol = cityBokeh(bgUv, t) * 0.85;
-            vec3 col = glassCol;
-            if (dropCov > 0.01) {
-                vec3 refractCol = cityBokeh(bgUv - refractVec * 1.15, t) * 1.48;
-                col = mix(glassCol, refractCol, dropCov);
-            }
+            float exposure = mix(0.85, 1.48, dropCov);
+            vec2 lens = refractVec * (1.15 * 1.48 * dropCov / exposure);
+            vec3 col = cityBokeh(bgUv - lens, t) * exposure;
 
             // Clean top-left wet specular pearl highlights (glassy dome look)
             float glint1 = exp(-length(d1.xy - vec2(-0.04, 0.05)) * 18.0) * d1.z;
@@ -566,8 +581,11 @@ object AetherMasterShaders {
                 + mix(uPrimary, vec3(1.0), 0.4) * stoneSpec * 0.16;
 
             // Molten kintsugi gold seams hugging the Voronoi fractures
-            float width = 0.022 + 0.014 * fbm4(wp * 3.1 + 4.0);
-            float vein = smoothstep(width, width * 0.22, edge);
+            float vein = 0.0;
+            if (edge < 0.036) {
+                float width = 0.022 + 0.014 * fbm4(wp * 3.1 + 4.0);
+                vein = smoothstep(width, width * 0.22, edge);
+            }
             float veinHalo = exp(-edge * 18.0);
             // Traveling shimmering molten pulse sweeping diagonally across the slab
             float sweep = pow(max(0.5 + 0.5 * sin(p.x * 3.6 + p.y * 2.8 - t * 1.85 + warp.x * 3.2), 0.0), 4.0);

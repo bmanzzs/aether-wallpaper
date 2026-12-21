@@ -40,7 +40,7 @@ enum class ShaderKind(
         id = "shattered_prism",
         defaultTitle = "Shattered Prism",
         shortLabel = "Prism 3D",
-        subtitle = "Raymarched 3D crystal monolith, shards & spectral dispersion",
+        subtitle = "Ray-traced 3D crystal monolith, shards & spectral dispersion",
         isComplexShowcase = true,
         tierLabel = "SIGNATURE EDITION",
         defaultPaletteId = "diamond"
@@ -237,9 +237,9 @@ enum class ScaleMode(val id: String, val label: String) {
 }
 
 enum class FrameRateMode(val id: String, val label: String, val targetFps: Int, val note: String) {
-    SAVER("saver", "30 Hz", 30, "Battery saver"),
-    BALANCED("balanced", "60 Hz", 60, "Balanced"),
-    ULTRA("ultra", "120 Hz", 120, "Max smooth");
+    SAVER("saver", "30 fps", 30, "Battery saver"),
+    BALANCED("balanced", "60 fps", 60, "Balanced"),
+    ULTRA("ultra", "120 fps", 120, "High motion");
 
     companion object {
         fun fromId(id: String?): FrameRateMode =
@@ -248,9 +248,9 @@ enum class FrameRateMode(val id: String, val label: String, val targetFps: Int, 
 }
 
 enum class ShaderQuality(val id: String, val label: String, val scale: Float, val note: String) {
-    ECO("eco", "Eco", 0.55f, "55% scale"),
-    SMART("smart", "Smart", 0.75f, "75% scale"),
-    NATIVE("native", "Native", 1.0f, "100% scale");
+    ECO("eco", "Eco", 0.55f, "Up to 55%"),
+    SMART("smart", "Smart", 0.75f, "Up to 75%"),
+    NATIVE("native", "Native", 1.0f, "Up to 100%");
 
     companion object {
         fun fromId(id: String?): ShaderQuality =
@@ -608,7 +608,7 @@ object BuiltInWallpapers {
         WallpaperConfig(
             id = PRISM_ID,
             title = "Shattered Prism",
-            subtitle = "Raymarched 3D crystal monolith, shards & dispersion",
+            subtitle = "Ray-traced 3D crystal monolith, shards & dispersion",
             kind = WallpaperKind.SHADER,
             builtIn = true,
             shaderKind = ShaderKind.SHATTERED_PRISM,

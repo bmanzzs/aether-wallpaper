@@ -93,7 +93,9 @@ object AetherShaders {
                 float life = 1.0 - age / 2.2;
                 float d = length(p - r.xy);
                 float radius = age * 0.52 + 0.025;
-                float ring = exp(-pow(max(abs(d - radius) * 28.0, 0.0), 1.6));
+                // Outside the advancing ring both lobes and the center flash are subpixel.
+                if (d > radius + 0.17 && d * 9.5 + age * 4.5 > 7.0) continue;
+                float ring = exp(-pow(abs(d - radius) * 28.0, 1.6));
                 float outer = exp(-pow(max(abs(d - radius * 0.82) * 34.0, 0.0), 1.7));
                 float core = exp(-d * 9.5) * exp(-age * 4.5);
                 vec3 c = mix(uPrimary, uAccent, smoothstep(0.0, 0.8, age));
@@ -136,12 +138,11 @@ object AetherShaders {
             float d = length(gv - offset * 0.65);
             float twinkle = 0.55 + 0.45 * sin(t * (1.7 + fract(n * 17.0) * 2.5) + n * 40.0);
             float size = 0.016 + fract(n * 31.0) * 0.022;
-            float s = exp(-d * (1.0 / max(size, 0.006)) * 2.4) * twinkle;
+            float s = exp(-d * 2.4 / size) * twinkle;
             // Delicate 4-point diffraction gleam on brightest stars
             if (n > 0.945) {
                 vec2 q = abs(gv - offset * 0.65);
-                s += exp(-q.x * 78.0) * exp(-q.y * 11.0) * 0.75 * twinkle;
-                s += exp(-q.y * 78.0) * exp(-q.x * 11.0) * 0.75 * twinkle;
+                s += (exp(-q.x * 78.0 - q.y * 11.0) + exp(-q.y * 78.0 - q.x * 11.0)) * 0.75 * twinkle;
             }
             return s;
         }
@@ -153,9 +154,12 @@ object AetherShaders {
             vec2 q = mat2(cs, -sn, sn, cs) * p;
             vec2 e = vec2(q.x / max(rx, 1e-4), q.y / max(ry, 1e-4));
             float r = length(e);
+            // The scaled radial distance is a lower bound on the distance to either bead.
+            // Once even the widest halo falls below an 8-bit step, skip all angular work.
+            float depth = e.y / max(r, 1e-6);
+            float scale = mix(rx, ry, abs(depth));
+            if (abs(r - 1.0) * ry > 0.29) return vec4(0.0);
             float ang = atan(e.y, e.x);
-
-            float scale = mix(rx, ry, abs(sin(ang)));
             float dist = abs(r - 1.0) * scale;
             float wire = exp(-dist * 195.0) * 1.15;
             float halo = exp(-dist * 34.0) * 0.16;
@@ -164,20 +168,19 @@ object AetherShaders {
             float dash = 0.62 + 0.38 * smoothstep(0.15, 0.85, sin(ang * 44.0 + t * 0.22));
 
             // Depth occlusion so rear arc ducks softly behind the eclipse core
-            float depth = sin(ang);
             float frontFade = smoothstep(-0.30, 0.40, depth);
             float backFactor = mix(0.24, 1.0, frontFade);
 
             // Two luminous traveling comet beads along the orbit
             float a1 = mod(t * rotSpeed + phase, 6.2831853) - 3.1415926;
             float d1 = mod(a1 - ang + 9.424778, 6.2831853) - 3.1415926;
-            float trail1 = smoothstep(1.30, 0.0, d1) * step(0.0, d1) * exp(-dist * 76.0);
+            float trail1 = (1.0 - smoothstep(0.0, 1.30, d1)) * step(0.0, d1) * exp(-dist * 76.0);
             float nodePos1 = length(q - vec2(cos(a1) * rx, sin(a1) * ry));
             float node1 = exp(-nodePos1 * 62.0) * 1.55 + exp(-nodePos1 * 18.0) * 0.30;
 
             float a2 = mod(-t * rotSpeed * 0.72 + phase + 2.7, 6.2831853) - 3.1415926;
             float d2 = mod(ang - a2 + 9.424778, 6.2831853) - 3.1415926;
-            float trail2 = smoothstep(0.95, 0.0, d2) * step(0.0, d2) * exp(-dist * 82.0);
+            float trail2 = (1.0 - smoothstep(0.0, 0.95, d2)) * step(0.0, d2) * exp(-dist * 82.0);
             float nodePos2 = length(q - vec2(cos(a2) * rx, sin(a2) * ry));
             float node2 = exp(-nodePos2 * 70.0) * 1.2 + exp(-nodePos2 * 22.0) * 0.22;
 

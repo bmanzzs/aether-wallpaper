@@ -5,7 +5,7 @@ package com.aether.livewall.render
  * 1. Slipstream Warp: Relativistic Alcubierre hyperdrive corridor with true exponential
  *    perspective Doppler star-streaks, seamless cylindrical Cherenkov plasma helices,
  *    chromatic aberration dispersion, and gyro-steered vanishing singularity.
- * 2. Kuiper Drift: True 3D multi-cell artifact-free SDF raymarched flythrough through a
+ * 2. Kuiper Drift: Grid traversal and local SDF raymarching through a
  *    tumbling sunlit ice-and-basalt asteroid belt with a shadowed ringed ice giant and
  *    advancing 3D frost dust parallax.
  * 3. Veil Transit: Front-to-back Beer-Lambert 3D volumetric raymarched flight directly
@@ -18,6 +18,7 @@ package com.aether.livewall.render
 object SpaceVoyageShaders {
 
     private val VOYAGE_HELPERS = """
+        uniform highp sampler3D uVoyageNoise;
         const float PI = 3.14159265;
         const float TAU = 6.28318530;
 
@@ -25,13 +26,6 @@ object SpaceVoyageShaders {
             float c = cos(a);
             float s = sin(a);
             return mat2(c, -s, s, c);
-        }
-
-        float hash11(float p) {
-            p = fract(p * 0.1031);
-            p *= p + 33.33;
-            p *= p + p;
-            return fract(p);
         }
 
         float hash31(vec3 p3) {
@@ -50,19 +44,9 @@ object SpaceVoyageShaders {
             vec3 i = floor(p);
             vec3 f = fract(p);
             vec3 u = f * f * (3.0 - 2.0 * f);
-            float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-            float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-            float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-            float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-            float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-            float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-            float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-            float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-            float nx00 = mix(n000, n100, u.x);
-            float nx10 = mix(n010, n110, u.x);
-            float nx01 = mix(n001, n101, u.x);
-            float nx11 = mix(n011, n111, u.x);
-            return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+            // Eight neighboring hash values in one linearly filtered 3D lookup.
+            // Explicit level zero also works inside divergent raymarch branches.
+            return textureLod(uVoyageNoise, (i + u + 0.5) * (1.0 / 64.0), 0.0).r;
         }
 
         float fbm3(vec3 p) {
@@ -131,7 +115,7 @@ object SpaceVoyageShaders {
         }
 
         // Crisp radial perspective star-streaks with constant screen-space line width & zero cell clipping
-        vec3 warpStreakShell(vec2 d, float r, float angNorm, float nLanes, float speed, float t, float seed) {
+        vec3 warpStreakShell(float r, float angNorm, float nLanes, float speed, float t, float seed) {
             float laneCoord = angNorm * nLanes;
             float laneId = floor(laneCoord);
             float laneFrac = fract(laneCoord) - 0.5;
@@ -157,9 +141,9 @@ object SpaceVoyageShaders {
                     float lineCore = exp(-perp * widthSharp);
                     float lineHalo = exp(-perp * (widthSharp * 0.24)) * 0.28;
                     float headFade = smoothstep(-0.015, 0.003, along);
-                    float tailFade = smoothstep(tailLen, 0.0, along);
+                    float tailFade = 1.0 - smoothstep(0.0, tailLen, along);
                     float headHot = exp(-abs(along) * 68.0) * 1.65;
-                    float birth = smoothstep(0.04, 0.18, rHead) * smoothstep(2.4, 1.25, rHead);
+                    float birth = smoothstep(0.04, 0.18, rHead) * (1.0 - smoothstep(1.25, 2.4, rHead));
                     float energy = (lineCore + lineHalo) * headFade * (pow(tailFade, 1.55) + headHot) * birth;
 
                     // Vivid relativistic Doppler palette: white-hot head -> electric cyan/violet/gold wake
@@ -203,9 +187,9 @@ object SpaceVoyageShaders {
             col += tunnelCol * 0.58;
 
             // 3. Three layered 3D perspective Doppler star-streak shells rushing past the cockpit
-            col += warpStreakShell(d, r, angNorm, 44.0, 0.36, t, 1.0) * 1.15;
-            col += warpStreakShell(d, r, fract(angNorm + 0.371), 68.0, 0.54, t + 1.7, 2.0) * 0.95;
-            col += warpStreakShell(d, r, fract(angNorm + 0.619), 96.0, 0.78, t + 4.3, 3.0) * 0.68;
+            col += warpStreakShell(r, angNorm, 44.0, 0.36, t, 1.0) * 1.15;
+            col += warpStreakShell(r, fract(angNorm + 0.371), 68.0, 0.54, t + 1.7, 2.0) * 0.95;
+            col += warpStreakShell(r, fract(angNorm + 0.619), 96.0, 0.78, t + 4.3, 3.0) * 0.68;
 
             // 4. Sculpted Alcubierre bow-shock ring & pinpoint forward singularity horizon (OLED high contrast)
             float bowRadius = 0.145 + 0.010 * sin(t * 2.2);
@@ -225,7 +209,7 @@ object SpaceVoyageShaders {
 
     /**
      * 2. Kuiper Drift: 3D Raymarched Tumbling Ice-Asteroid Belt & Ringed Ice Giant Flythrough
-     * Exact 2x2x2 neighbor-checked 3D SDF asteroids with jagged basalt/ice facets, crisp sunlit
+     * Bounded 3D SDF asteroids with jagged basalt/ice facets, crisp sunlit
      * specular frost glints, cleared flight corridor so rocks swoop dramatically past the lens,
      * a distant shadowed ringed ice giant, and 3D advancing frost-dust motes.
      */
@@ -237,75 +221,91 @@ object SpaceVoyageShaders {
             return vec2(sin(z * 0.11) * 0.85, cos(z * 0.085) * 0.52);
         }
 
-        // Evaluate a single tumbling faceted asteroid inside cell cid (returns distance + frostiness)
-        vec2 asteroidInCell(vec3 p, vec3 cid, float t) {
-            float occ = hash31(cid * 1.37 + vec3(4.1, 9.7, 2.3));
-            if (occ < 0.32) return vec2(1e4, 0.0);
-
-            vec3 cellCenter = (cid + 0.5) * K_CELL;
-            vec3 rnd = hash33(cid + vec3(11.3, 3.7, 7.9));
-            vec3 pos = cellCenter + (rnd - 0.5) * (K_CELL * 0.44);
-
-            // Guarantee an unobstructed flight tunnel around the camera trajectory
-            vec2 pathXY = kuiperPath(pos.z);
-            vec2 relPath = pos.xy - pathXY;
-            float distPath = length(relPath);
-            if (distPath < 1.74) {
-                vec2 pushDir = relPath / max(distPath, 0.001);
-                pos.xy = pathXY + pushDir * (1.78 + 0.35 * rnd.x);
-            }
-
-            float baseRad = mix(0.26, 0.72, pow(rnd.y, 1.35));
-            vec3 q = p - pos;
-            float dSphere = length(q) - (baseRad * 1.38);
-            // Fast bounding-sphere early-out keeps 2x2x2 evaluation blazing fast!
-            if (dSphere > 0.42) return vec2(dSphere, rnd.z);
-
-            // Continuous unique 3D tumbling per asteroid
-            float spinSpeed = (0.28 + 0.55 * rnd.z) * (rnd.x > 0.5 ? 1.0 : -1.0);
-            q.xz = rot2(t * spinSpeed + rnd.x * TAU) * q.xz;
-            q.yz = rot2(t * spinSpeed * 0.68 + rnd.y * TAU) * q.yz;
-
-            // Triaxial jagged boulder shape + sculpted craters & crystalline ice ridges
-            vec3 stretch = vec3(1.18 - 0.30 * rnd.x, 0.84 + 0.24 * rnd.y, 0.96 + 0.22 * rnd.z);
-            float dBase = length(q / stretch) * min(min(stretch.x, stretch.y), stretch.z) - baseRad;
-            vec3 nCoord = q * (2.6 / max(baseRad, 0.20)) + cid * 3.1;
-            float macroFacet = noise3(nCoord) - 0.5;
-            float ridgeFacet = abs(noise3(nCoord * 2.45 + 7.2) - 0.5) - 0.24;
-            float disp = (macroFacet * 0.30 + ridgeFacet * 0.14) * baseRad;
-            return vec2(dBase + disp, rnd.z);
+        // A single asteroid in object space. Rotation, stretch and noise scale are
+        // constant for this whole intersection, including its four normal samples.
+        float rockDistance(vec3 q, vec3 scale, float radius, vec3 seed) {
+            vec3 coord = q * (2.6 / radius) + seed;
+            float facets = noise3(coord) - 0.5;
+            float ridges = abs(noise3(coord * 2.45 + 7.2) - 0.5) - 0.24;
+            return length(q * scale) - radius + (facets * 0.30 + ridges * 0.14) * radius;
         }
 
-        // Exact 2x2x2 nearest-neighbor SDF -> 100% artifact-free across all X/Y/Z cell boundaries!
-        vec2 mapKuiper(vec3 p, float t) {
-            vec3 fc = floor(p / K_CELL);
-            vec3 fr = fract(p / K_CELL);
-            vec3 stepDir = vec3(
-                fr.x < 0.5 ? -1.0 : 1.0,
-                fr.y < 0.5 ? -1.0 : 1.0,
-                fr.z < 0.5 ? -1.0 : 1.0
-            );
-            vec2 best = vec2(1e4, 0.0);
-            for (int iz = 0; iz <= 1; iz++) {
-                for (int iy = 0; iy <= 1; iy++) {
-                    for (int ix = 0; ix <= 1; ix++) {
-                        vec3 off = vec3(float(ix) * stepDir.x, float(iy) * stepDir.y, float(iz) * stepDir.z);
-                        vec2 cand = asteroidInCell(p, fc + off, t);
-                        if (cand.x < best.x) best = cand;
+        // Visit only the cells the ray crosses, from front to back. A center is at
+        // least 1.26 units from every face even after clearing the flight path.
+        // The largest deformed rock fits inside 1.22, including the hit tolerance.
+        bool traceBelt(vec3 ro, vec3 rd, float t, out float dist, out float ice, out vec3 normal) {
+            const float farT = 28.0;
+            vec3 cell = floor(ro / K_CELL);
+            vec3 positive = step(vec3(0.0), rd);
+            vec3 stride = positive * 2.0 - 1.0;
+            vec3 invDir = 1.0 / max(abs(rd), vec3(1e-6));
+            vec3 delta = K_CELL * invDir;
+            vec3 next = abs((cell + positive) * K_CELL - ro) * invDir;
+            // 28 * sqrt(3) / 4.5 plus up to three partial steps.
+            for (int i = 0; i < 16; ++i) {
+                if (hash31(cell * 1.37 + vec3(4.1, 9.7, 2.3)) >= 0.32) {
+                    vec3 rnd = hash33(cell + vec3(11.3, 3.7, 7.9));
+                    vec3 pos = (cell + 0.5) * K_CELL + (rnd - 0.5) * (K_CELL * 0.44);
+                    vec2 path = kuiperPath(pos.z);
+                    vec2 rel = pos.xy - path;
+                    float pathDist = length(rel);
+                    if (pathDist < 1.74) pos.xy = path + rel * ((1.78 + 0.35 * rnd.x) / pathDist);
+
+                    // Reject the whole rock with a ray/sphere intersection before
+                    // paying for rotation, surface detail or illumination.
+                    vec3 toRock = pos - ro;
+                    float mid = dot(toRock, rd);
+                    vec3 miss = rd * mid - toRock;
+                    float radius = mix(0.26, 0.72, pow(rnd.y, 1.35));
+                    vec3 stretch = vec3(1.18 - 0.30 * rnd.x, 0.84 + 0.24 * rnd.y, 0.96 + 0.22 * rnd.z);
+                    float small = min(min(stretch.x, stretch.y), stretch.z);
+                    float large = max(max(stretch.x, stretch.y), stretch.z);
+                    float bound = (1.184 * radius + 0.008) * (large / small);
+                    float chordSq = bound * bound - dot(miss, miss);
+                    if (chordSq > 0.0 && mid + bound >= 0.25 && mid - bound <= farT) {
+                        float chord = sqrt(chordSq);
+                        float enter = max(0.25, mid - chord);
+                        float exitT = min(farT, mid + chord);
+                        float spin = t * (0.28 + 0.55 * rnd.z) * (rnd.x > 0.5 ? 1.0 : -1.0);
+                        mat2 xz = rot2(spin + rnd.x * TAU);
+                        mat2 yz = rot2(spin * 0.68 + rnd.y * TAU);
+                        vec3 localDir = rd;
+                        localDir.xz = xz * localDir.xz;
+                        localDir.yz = yz * localDir.yz;
+                        vec3 origin = miss;
+                        origin.xz = xz * origin.xz;
+                        origin.yz = yz * origin.yz;
+                        vec3 scale = small / stretch;
+                        vec3 seed = cell * 3.1;
+                        dist = enter;
+                        for (int j = 0; j < 24; ++j) {
+                            if (dist > exitT) break;
+                            vec3 q = origin + localDir * (dist - mid);
+                            float d = rockDistance(q, scale, radius, seed);
+                            if (d < 0.008) {
+                                vec2 e = vec2(0.012, -0.012);
+                                normal = normalize(
+                                    e.xyy * rockDistance(q + e.xyy, scale, radius, seed) +
+                                    e.yyx * rockDistance(q + e.yyx, scale, radius, seed) +
+                                    e.yxy * rockDistance(q + e.yxy, scale, radius, seed) +
+                                    e.xxx * rockDistance(q + e.xxx, scale, radius, seed)
+                                );
+                                normal.yz = normal.yz * yz;
+                                normal.xz = normal.xz * xz;
+                                ice = rnd.z;
+                                return true;
+                            }
+                            dist += max(d * 0.88, 0.04);
+                        }
                     }
                 }
+                float crossing = min(next.x, min(next.y, next.z));
+                if (crossing > farT) break;
+                vec3 advance = step(next, vec3(crossing));
+                cell += stride * advance;
+                next += delta * advance;
             }
-            return best;
-        }
-
-        vec3 calcKuiperNormal(vec3 p, float t) {
-            vec2 e = vec2(0.012, -0.012);
-            return normalize(
-                e.xyy * mapKuiper(p + e.xyy, t).x +
-                e.yyx * mapKuiper(p + e.yyx, t).x +
-                e.yxy * mapKuiper(p + e.yxy, t).x +
-                e.xxx * mapKuiper(p + e.xxx, t).x
-            );
+            return false;
         }
 
         // Background sky: deep space, distant banded ringed ice giant casting shadow onto its own rings,
@@ -369,9 +369,11 @@ object SpaceVoyageShaders {
                         if (!behindPlanet) {
                             float uRing = (rr - pRad * 1.24) / (pRad * 1.18);
                             float ringlets = 0.55 + 0.45 * sin(uRing * 54.0) * cos(uRing * 17.0);
-                            float cassiniGap = 1.0 - 0.88 * exp(-pow((uRing - 0.58) * 16.0, 2.0));
-                            float innerGap = 1.0 - 0.65 * exp(-pow((uRing - 0.24) * 24.0, 2.0));
-                            float ringEdge = smoothstep(0.0, 0.08, uRing) * smoothstep(1.0, 0.84, uRing);
+                            float outer = (uRing - 0.58) * 16.0;
+                            float inner = (uRing - 0.24) * 24.0;
+                            float cassiniGap = 1.0 - 0.88 * exp(-outer * outer);
+                            float innerGap = 1.0 - 0.65 * exp(-inner * inner);
+                            float ringEdge = smoothstep(0.0, 0.08, uRing) * (1.0 - smoothstep(0.84, 1.0, uRing));
                             // Exact geometric shadow cast by the planet sphere onto its rings
                             vec3 fromCenter = rHit - pCenter;
                             float projSun = dot(fromCenter, sunDir);
@@ -412,7 +414,7 @@ object SpaceVoyageShaders {
             // Subtle radial stretch as motes zip close to camera
             vec2 rel = gv - off;
             float d = length(rel);
-            float fade = smoothstep(0.0, 0.16, z) * smoothstep(1.0, 0.72, z);
+            float fade = smoothstep(0.0, 0.16, z) * (1.0 - smoothstep(0.72, 1.0, z));
             float glow = exp(-d * 26.0) * fade * smoothstep(0.86, 1.0, n);
             return mix(uPrimary, uAccent, fract(n * 17.0)) * glow;
         }
@@ -439,33 +441,16 @@ object SpaceVoyageShaders {
             vec3 sunDir = normalize(vec3(0.62, 0.40, -0.67));
             vec3 col = kuiperSky(rd, sunDir, t);
 
-            // Raymarch through the sunlit 3D Kuiper asteroid belt
-            float dist = 0.25;
-            float maxDist = 28.0;
-            bool hit = false;
-            float iceTag = 0.0;
-            for (int i = 0; i < 64; i++) {
-                vec3 p = ro + rd * dist;
-                vec2 res = mapKuiper(p, t);
-                if (res.x < 0.008) {
-                    hit = true;
-                    iceTag = res.y;
-                    break;
-                }
-                dist += max(res.x * 0.88, 0.04);
-                if (dist > maxDist) break;
-            }
-
-            if (hit) {
+            float dist, iceTag;
+            vec3 n;
+            if (traceBelt(ro, rd, t, dist, iceTag, n)) {
                 vec3 hp = ro + rd * dist;
-                vec3 n = calcKuiperNormal(hp, t);
                 float ndl = max(dot(n, sunDir), 0.0);
                 float backBounce = max(dot(n, normalize(vec3(-0.6, 0.25, -0.5))), 0.0);
                 float ndv = max(dot(n, -rd), 0.0);
                 float fres = pow(1.0 - ndv, 3.4);
 
                 // Micro-mineral crystal texture & frost veins
-                float mineral = noise3(hp * 6.5);
                 float veins = smoothstep(0.55, 0.86, noise3(hp * 13.0 + 4.1));
                 vec3 rockDark = mix(uBg * 1.4, vec3(0.08, 0.10, 0.14), 0.65);
                 vec3 iceBase = mix(uPrimary * 0.58, uAccent * 0.90, 0.45 + 0.35 * iceTag);
@@ -510,28 +495,10 @@ object SpaceVoyageShaders {
                         cos(z * 0.20) * 0.92 + sin(z * 0.11) * 0.35);
         }
 
-        // 3D volumetric gas density & ionization chemistry along the flight canyon
-        vec2 veilVolume(vec3 p) {
-            vec2 ch = veilChannel(p.z);
-            float rad = length(p.xy - ch);
-            // Organic turbulent domain warp so gas forms silky cosmic curtains & carved canyons
-            vec3 q = p * 0.36;
-            vec3 w = vec3(
-                noise3(q + vec3(2.1, -4.3, 1.7)),
-                noise3(q + vec3(-3.4, 1.9, 5.2)),
-                noise3(q + vec3(5.1, 3.2, -2.8))
-            ) - 0.5;
-            float n1 = fbm3(q * 1.12 + w * 1.38);
-            float n2 = noise3(q * 2.65 - w * 1.72);
-            float cloud = n1 * 0.74 + n2 * 0.26;
-
-            // Hollow out the central flight path with high-contrast sculpted nebula walls
+        float veilDensity(float rad, float cloud) {
             float wall = smoothstep(0.75, 2.30, rad);
-            float wispBridge = smoothstep(0.68, 0.88, cloud) * smoothstep(0.32, 1.05, rad) * 0.42;
-            float dens = smoothstep(0.49, 0.83, cloud) * wall + wispBridge;
-            // Species mix: 0 = vivid H-alpha rose-magenta cloud, 1 = electric O-III emerald-teal ionization front
-            float ionize = smoothstep(0.34, 0.74, n2) * smoothstep(2.5, 0.65, rad);
-            return vec2(dens, ionize);
+            float bridge = smoothstep(0.68, 0.88, cloud) * smoothstep(0.32, 1.05, rad) * 0.42;
+            return smoothstep(0.49, 0.83, cloud) * wall + bridge;
         }
 
         // Embedded 3D star clusters advancing smoothly forward through the nebula mist (zero cell box edges!)
@@ -546,8 +513,8 @@ object SpaceVoyageShaders {
             vec2 off = (vec2(hash21(id + 7.1), hash21(id + 15.9)) - 0.5) * 0.44;
             float d = length(gv - off);
             // Smooth cell edge taper guarantees zero square glow clipping on bright stars
-            float cellSafe = smoothstep(0.50, 0.24, max(abs(gv.x), abs(gv.y)));
-            float fade = smoothstep(0.0, 0.16, z) * smoothstep(1.0, 0.66, z);
+            float cellSafe = 1.0 - smoothstep(0.24, 0.50, max(abs(gv.x), abs(gv.y)));
+            float fade = smoothstep(0.0, 0.16, z) * (1.0 - smoothstep(0.66, 1.0, z));
             float mag = smoothstep(0.82, 1.0, h);
             float core = exp(-d * mix(54.0, 24.0, mag)) * (0.48 + 1.25 * mag) * fade;
             float halo = exp(-d * 13.5) * 0.30 * mag * fade * cellSafe;
@@ -583,35 +550,57 @@ object SpaceVoyageShaders {
             bgCol += mix(uSecondary, uAccent, 0.42) * exp(-coreR * 5.2) * 0.58;
             bgCol += mix(uPrimary, uAccent, 0.58) * exp(-coreR * 15.0) * 0.78;
 
-            // Silky grain-free 26-step Beer-Lambert volumetric raymarch (film-grade IGN micro-dither!)
+            // March the same depth in 20 wider steps. Scale scattering and
+            // extinction by 26/20 to preserve the original optical thickness.
             float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             vec3 accum = vec3(0.0);
             float trans = 1.0;
-            float rayT = 0.70 + ign * 0.14;
-            vec3 lightDir = normalize(vec3(0.24, 0.35, 0.90));
+            float rayT = 0.755 + ign * 0.10;
+            vec3 light = normalize(vec3(0.24, 0.35, 0.90)) * 0.48;
+            vec3 shadowCore = uBg * 0.9 + uPrimary * 0.14;
 
-            for (int i = 0; i < 26; i++) {
-                vec3 wp = ro + rd * rayT;
-                vec2 vol = veilVolume(wp);
-                float d = vol.x;
-                if (d > 0.006) {
-                    vec2 volLit = veilVolume(wp + lightDir * 0.48);
-                    float silverRim = clamp((d - volLit.x) * 2.8 + 0.38, 0.04, 1.75);
-                    float depthFade = smoothstep(0.7, 2.4, rayT) * exp(-rayT * 0.092);
+            for (int i = 0; i < 20; ++i) {
+                float depth = rayT;
+                rayT += 0.432 + rayT * 0.0589;
+                vec3 wp = ro + rd * depth;
+                vec2 fromCenter = wp.xy - veilChannel(wp.z);
+                float rad = length(fromCenter);
+                if (rad < 0.32) continue; // empty flight corridor
 
-                    // Rich saturated cosmic chemistry: velvet crimson-rose H-alpha + vibrant emerald O-III rims
-                    vec3 baseGas = mix(uPrimary * 1.18, uSecondary * 1.15, vol.y);
-                    vec3 shadowCore = uBg * 0.9 + uPrimary * 0.14;
-                    vec3 shadedGas = mix(shadowCore, baseGas, clamp(silverRim * 0.82, 0.0, 1.0));
-                    shadedGas += uAccent * pow(max(silverRim - 0.58, 0.0), 1.9) * 0.95;
-                    shadedGas += mix(uSecondary, uAccent, 0.35) * smoothstep(0.50, 0.92, vol.y) * 0.55;
+                // Preserve the turbulent domain warp and all four density octaves.
+                vec3 q = wp * 0.36;
+                vec3 warp = vec3(
+                    noise3(q + vec3(2.1, -4.3, 1.7)),
+                    noise3(q + vec3(-3.4, 1.9, 5.2)),
+                    noise3(q + vec3(5.1, 3.2, -2.8))
+                ) - 0.5;
+                vec3 gas = q * 1.12 + warp * 1.38;
+                vec3 ions = q * 2.65 - warp * 1.72;
+                float n = noise3(ions);
+                float d = veilDensity(rad, fbm3(gas) * 0.74 + n * 0.26);
+                if (d <= 0.006) continue;
 
-                    float stepAlpha = clamp(d * 0.28 * depthFade, 0.0, 0.78);
-                    accum += trans * shadedGas * stepAlpha * 1.48;
-                    trans *= exp(-d * 0.34 * depthFade);
-                    if (trans < 0.03) break;
-                }
-                rayT += 0.33 + rayT * 0.045;
+                // Probe along the light direction using the same local warp.
+                // Replace the two finest shadow octaves with their average energy.
+                vec3 litGas = gas + light * (0.36 * 1.12);
+                vec3 litIons = ions + light * (0.36 * 2.65);
+                float litNoise = 0.52 * noise3(litGas) +
+                    0.2548 * noise3(litGas * 2.03 + vec3(13.7, 29.1, 7.3)) + 0.093;
+                float litRadius = length(fromCenter + light.xy);
+                float litDensity = veilDensity(litRadius, litNoise * 0.74 + noise3(litIons) * 0.26);
+                float silverRim = clamp((d - litDensity) * 2.8 + 0.38, 0.04, 1.75);
+                float depthFade = smoothstep(0.7, 2.4, depth) * exp(-depth * 0.092);
+
+                float ionize = smoothstep(0.34, 0.74, n) * (1.0 - smoothstep(0.65, 2.5, rad));
+                vec3 baseGas = mix(uPrimary * 1.18, uSecondary * 1.15, ionize);
+                vec3 shadedGas = mix(shadowCore, baseGas, clamp(silverRim * 0.82, 0.0, 1.0));
+                shadedGas += uAccent * pow(max(silverRim - 0.58, 0.0), 1.9) * 0.95;
+                shadedGas += mix(uSecondary, uAccent, 0.35) * smoothstep(0.50, 0.92, ionize) * 0.55;
+
+                float opticalDepth = d * depthFade;
+                accum += trans * shadedGas * (opticalDepth * 0.364 * 1.48);
+                trans *= exp(-opticalDepth * 0.442);
+                if (trans < 0.03) break;
             }
 
             vec3 col = accum + bgCol * trans;

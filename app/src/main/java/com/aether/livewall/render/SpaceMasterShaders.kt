@@ -4,7 +4,7 @@ package com.aether.livewall.render
  * Second-generation sci-fi space shaders for OpenGL ES 3.0:
  * 1. Carina Cliffs: multi-plane fractal star-forming nebula cliffs, overhanging dust spire,
  *    detached Bok globules, analytical gradient ionization rims, volumetric rays & 6-point JWST stars.
- * 2. Sovereign Rift: artifact-free 2-cell 3D SDF raymarched brutalist megastructure canyon
+ * 2. Sovereign Rift: ray-traced brutalist megastructure canyon
  *    flythrough with beveled armor hulls, micro-window decks, crimson plasma conduits, and shuttles.
  * 3. Kepler Dawn: pole-free 3D ray-sphere low-orbit exoplanet limb at sunrise with rotating
  *    storm clouds casting shadows onto night-side city webs, Rayleigh halo, and orbital aurora.
@@ -121,6 +121,9 @@ object SpaceMasterShaders {
             vec2 flow = vec2(t * 0.014, -t * 0.018);
             float diagShelf = -0.06 + 0.44 * q.x + 0.16 * exp(-pow((q.x - 0.30) * 4.5, 2.0));
             float crag = 0.22 * exp(-pow((q.x - 0.08) * 6.8, 2.0));
+            // Noise raises the shelf by at most 0.21. Above this bound even
+            // the far mist is below its existing cutoff, so skip all octaves.
+            if (diagShelf + crag - q.y < -0.54) return -1.0;
             float w1 = nebulaFbm5(q * 3.0 + flow + vec2(3.1, 7.4));
             float w2 = nebulaBillow(q * 6.8 + vec2(w1 * 1.35, -w1 * 0.95) - flow * 0.8);
             float micro = noise(q * 24.0 + vec2(w2 * 2.2, -t * 0.035));
@@ -139,18 +142,24 @@ object SpaceMasterShaders {
             // Secondary overhanging crag on mid-right for rich canyon depth
             float rightCrag = 0.34 * exp(-pow((q.x - 0.35 + 0.06 * q.y) * 4.6, 2.0));
 
+            // Include the noise envelope and evaporation band around both the
+            // main bank and the two detached globules before rejecting empty sky.
+            vec2 b1 = (q - vec2(-0.02, 0.36)) * vec2(1.15, 1.55);
+            vec2 b2 = (q - vec2(0.14, 0.21)) * vec2(1.4, 1.1);
+            float bank = baseBank + pillar + rightCrag;
+            if (bank - q.y < -0.40 && dot(b1,b1) > 0.09 && dot(b2,b2) > 0.075) return -1.0;
+            if (bank - q.y > 1.10) return bank - q.y;
+
             // Multi-scale domain-warped cauliflower cloud sculpting
             float w1 = nebulaFbm5(q * 3.4 + flow + vec2(14.2, 5.1));
             float w2 = nebulaBillow(q * 7.8 + vec2(w1 * 1.45, -w1 * 1.10) + flow * 0.6);
             float w3 = nebulaBillow(q * 16.5 - vec2(w2 * 1.2, t * 0.03));
-            float h = baseBank + pillar + rightCrag
+            float h = bank
                 + (w1 - 0.5) * 0.20 + (w2 - 0.5) * 0.135 + (w3 - 0.5) * 0.048;
             float dCliff = h - q.y;
 
             // Two detached floating dark Bok globules (tiny sunlit dust islands off the spire tip)
-            vec2 b1 = (q - vec2(-0.02, 0.36)) * vec2(1.15, 1.55);
             float dBok1 = 0.068 + (w2 - 0.5) * 0.045 - length(b1);
-            vec2 b2 = (q - vec2(0.14, 0.21)) * vec2(1.4, 1.1);
             float dBok2 = 0.046 + (w3 - 0.5) * 0.032 - length(b2);
 
             return max(dCliff, max(dBok1, dBok2));
@@ -190,54 +199,57 @@ object SpaceMasterShaders {
             vec2 skyP = p + par * 0.028;
             float cavityGlow = exp(-distStar * 1.85);
             float wideGlow = exp(-distStar * 0.95);
-            float skyFil1 = nebulaFbm5(skyP * 3.6 + vec2(t * 0.018, -t * 0.012));
-            float skyFil2 = nebulaBillow(skyP * 7.2 - vec2(skyFil1 * 1.1, t * 0.025));
-
             vec3 col = uBg * 0.42;
-            // Rich deep-space contrast: dark outer zenith corners, glowing turquoise cavity around the cluster
-            col += uPrimary * (0.26 * cavityGlow + 0.14 * skyFil1 * wideGlow + 0.16 * skyFil2 * cavityGlow);
-            col += mix(uPrimary, uAccent, 0.48) * pow(skyFil2, 1.8) * cavityGlow * 0.22;
-            col += uSecondary * smoothstep(0.45, 0.88, skyFil1) * wideGlow * 0.10;
+            // The pillar is opaque inside its narrow antialiasing band. Resolve its
+            // coverage first so the entire sky and back ridge can sleep underneath.
+            vec2 qNear = p + par * 0.135;
+            float dNear = heroCliffField(qNear, t);
+            if (dNear < 0.006) {
+                float skyFil1 = nebulaFbm5(skyP * 3.6 + vec2(t * 0.018, -t * 0.012));
+                float skyFil2 = nebulaBillow(skyP * 7.2 - vec2(skyFil1 * 1.1, t * 0.025));
 
-            // Delicate crepuscular light shafts streaming down from the O-star nursery
-            float ang = atan(p.y - starCluster.y, p.x - starCluster.x);
-            float rayN = noise(vec2(ang * 8.5 + 1.4, distStar * 1.2 - t * 0.055)) * 0.65
-                + noise(vec2(ang * 19.0 - 3.2, distStar * 2.1 - t * 0.085)) * 0.35;
-            float rays = pow(clamp(rayN, 0.0, 1.0), 2.8) * exp(-distStar * 1.35);
-            col += mix(uPrimary, uAccent, 0.50) * rays * 0.44;
+                // Rich deep-space contrast: dark outer zenith corners, glowing turquoise cavity around the cluster
+                col += uPrimary * (0.26 * cavityGlow + 0.14 * skyFil1 * wideGlow + 0.16 * skyFil2 * cavityGlow);
+                col += mix(uPrimary, uAccent, 0.48) * pow(skyFil2, 1.8) * cavityGlow * 0.22;
+                col += uSecondary * smoothstep(0.45, 0.88, skyFil1) * wideGlow * 0.10;
 
-            // Crisp dense deep-space starfield behind the cliffs
-            col += spaceStarLayer(skyP, 13.0, uTime, 1.7, 0.75) * 1.05;
-            col += spaceStarLayer(skyP + vec2(0.31, -0.19), 24.0, uTime * 0.8, 19.3, 0.83) * 0.72;
-            col += spaceStarLayer(skyP - vec2(0.17, 0.29), 42.0, uTime * 0.6, 53.7, 0.89) * 0.42;
+                // Delicate crepuscular light shafts streaming down from the O-star nursery
+                float ang = atan(p.y - starCluster.y, p.x - starCluster.x);
+                float rayN = noise(vec2(ang * 8.5 + 1.4, distStar * 1.2 - t * 0.055)) * 0.65
+                    + noise(vec2(ang * 19.0 - 3.2, distStar * 2.1 - t * 0.085)) * 0.35;
+                float rays = pow(clamp(rayN, 0.0, 1.0), 2.8) * exp(-distStar * 1.35);
+                col += mix(uPrimary, uAccent, 0.50) * rays * 0.44;
 
-            // 2. Far backlit cosmic cliff ridge with wispy cyan evaporation mist
-            vec2 qFar = p + par * 0.072;
-            float dFar = farCliffField(qFar, t);
-            float farMist = exp(-abs(dFar + 0.042) * 20.0) * smoothstep(0.05, -0.015, dFar);
-            if (farMist > 0.004) {
-                float mw = nebulaBillow(qFar * 11.0 - lightDir * t * 0.32);
-                col += mix(uPrimary, uAccent, 0.30) * farMist * (0.35 + 0.95 * mw) * 0.36;
-            }
-            if (dFar > -0.015) {
-                float maskFar = smoothstep(-0.010, 0.008, dFar);
-                float dFarLit = farCliffField(qFar + lightDir * 0.015, t);
-                float rimFar = clamp((dFar - dFarLit) * 26.0, 0.0, 1.3);
-                float edgeFar = exp(-max(dFar, 0.0) * 58.0);
-                float sssFar = exp(-max(dFar, 0.0) * 9.0);
-                float lacy = nebulaBillow(qFar * 11.5 + vec2(t * 0.012, -t * 0.016));
-                float darkLane = smoothstep(0.35, 0.75, nebulaFbm5(qFar * 14.0 + vec2(2.3, 8.1)));
+                // Crisp dense deep-space starfield behind the cliffs
+                col += spaceStarLayer(skyP, 13.0, uTime, 1.7, 0.75) * 1.05;
+                col += spaceStarLayer(skyP + vec2(0.31, -0.19), 24.0, uTime * 0.8, 19.3, 0.83) * 0.72;
+                col += spaceStarLayer(skyP - vec2(0.17, 0.29), 42.0, uTime * 0.6, 53.7, 0.89) * 0.42;
 
-                vec3 farCore = mix(uBg * 0.30, uSecondary * 0.16, lacy * (1.0 - 0.55 * darkLane));
-                vec3 farGlow = mix(uSecondary * 1.05, uAccent * 0.82, rimFar * 0.5) * sssFar * (0.38 + 0.85 * lacy);
-                vec3 farRim = mix(uAccent, vec3(1.0, 0.98, 0.92), 0.62) * edgeFar * (0.35 + 1.35 * rimFar) * (0.55 + 0.85 * cavityGlow);
-                col = mix(col, farCore + farGlow * 0.72 + farRim * 0.95, maskFar * 0.96);
+                // 2. Far backlit cosmic cliff ridge with wispy cyan evaporation mist
+                vec2 qFar = p + par * 0.072;
+                float dFar = farCliffField(qFar, t);
+                float farMist = exp(-abs(dFar + 0.042) * 20.0) * smoothstep(0.05, -0.015, dFar);
+                if (farMist > 0.004) {
+                    float mw = nebulaBillow(qFar * 11.0 - lightDir * t * 0.32);
+                    col += mix(uPrimary, uAccent, 0.30) * farMist * (0.35 + 0.95 * mw) * 0.36;
+                }
+                if (dFar > -0.015) {
+                    float maskFar = smoothstep(-0.010, 0.008, dFar);
+                    float dFarLit = farCliffField(qFar + lightDir * 0.015, t);
+                    float rimFar = clamp((dFar - dFarLit) * 26.0, 0.0, 1.3);
+                    float edgeFar = exp(-max(dFar, 0.0) * 58.0);
+                    float sssFar = exp(-max(dFar, 0.0) * 9.0);
+                    float lacy = nebulaBillow(qFar * 11.5 + vec2(t * 0.012, -t * 0.016));
+                    float darkLane = smoothstep(0.35, 0.75, nebulaFbm5(qFar * 14.0 + vec2(2.3, 8.1)));
+
+                    vec3 farCore = mix(uBg * 0.30, uSecondary * 0.16, lacy * (1.0 - 0.55 * darkLane));
+                    vec3 farGlow = mix(uSecondary * 1.05, uAccent * 0.82, rimFar * 0.5) * sssFar * (0.38 + 0.85 * lacy);
+                    vec3 farRim = mix(uAccent, vec3(1.0, 0.98, 0.92), 0.62) * edgeFar * (0.35 + 1.35 * rimFar) * (0.55 + 0.85 * cavityGlow);
+                    col = mix(col, farCore + farGlow * 0.72 + farRim * 0.95, maskFar * 0.96);
+                }
             }
 
             // 3. Foreground sculpted hero cosmic pillar, diagonal cliff & Bok globules
-            vec2 qNear = p + par * 0.135;
-            float dNear = heroCliffField(qNear, t);
-
             // Photo-evaporative ionized gas streamers peeling off the backlit spire edges
             float evapBand = exp(-abs(dNear + 0.022) * 32.0) * smoothstep(0.03, -0.012, dNear);
             if (evapBand > 0.004) {
@@ -247,10 +259,16 @@ object SpaceMasterShaders {
 
             if (dNear > -0.012) {
                 float maskNear = smoothstep(-0.006, 0.006, dNear);
-                float dLit = heroCliffField(qNear + lightDir * 0.013, t);
-                float dSide = heroCliffField(qNear + vec2(-lightDir.y, lightDir.x) * 0.013, t);
-                float slopeLit = clamp((dNear - dLit) * 34.0, 0.0, 1.6);
-                float ridgeRelief = clamp(abs(dNear - dSide) * 26.0, 0.0, 1.2);
+                // The two directional samples contribute only through decaying rim
+                // terms. Deep in the bank their strongest weight is below 0.006.
+                float slopeLit = 0.0;
+                float ridgeRelief = 0.0;
+                if (dNear < 0.72) {
+                    float dLit = heroCliffField(qNear + lightDir * 0.013, t);
+                    float dSide = heroCliffField(qNear + vec2(-lightDir.y, lightDir.x) * 0.013, t);
+                    slopeLit = clamp((dNear - dLit) * 34.0, 0.0, 1.6);
+                    ridgeRelief = clamp(abs(dNear - dSide) * 26.0, 0.0, 1.2);
+                }
 
                 // Crisp internal dust-pillar filaments, dark molecular veins & backlit subsurface coral
                 float filA = nebulaBillow(qNear * 12.5 - vec2(t * 0.010, t * 0.014));
@@ -303,26 +321,36 @@ object SpaceMasterShaders {
     """)
 
     /**
-     * 2. Sovereign Rift: Raymarched 3D Brutalist Megastructure Canyon
-     * Artifact-free 2-cell Z-neighbor SDF raymarching along a cyclopean deep-space corridor:
+     * 2. Sovereign Rift: Ray-traced 3D Brutalist Megastructure Canyon
+     * Analytic slab intersections along a deep-space corridor with local SDF probes for lighting,
      * solid cantilevered armor ribs, overhead sky-bridges, recessed hangar bays, micro-window
      * city walls, twin crimson plasma conduits along the trench floor, an off-center crisp
      * shadowed world overhead, volumetric searchlights, and gliding courier shuttles.
      */
     val SOVEREIGN_RIFT_FRAG = compose("""
-        float sdBox(vec3 p, vec3 b) {
+        const float CELL_SPAN = 3.2;
+        const float MISS = 35.0;
+
+        // One set of dimensions for both exact ray/box hits and local bevel/AO probes.
+        float canyonBox(vec3 p, vec3 b, vec3 invRay, bool trace) {
+            if (trace) {
+                vec3 t0 = (-b - p) * invRay;
+                vec3 t1 = ( b - p) * invRay;
+                vec3 lo = min(t0, t1);
+                vec3 hi = max(t0, t1);
+                float enter = max(max(lo.x, lo.y), lo.z);
+                float leave = min(min(hi.x, hi.y), hi.z);
+                return enter >= 0.0 && enter <= leave ? enter : MISS;
+            }
             vec3 q = abs(p) - b;
             return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
         }
 
-        const float CELL_SPAN = 3.2;
-
-        // Evaluates one megastructure bay cell [cz] at world position [p] so neighboring bays
-        // never clip or slice during raymarching across cell boundaries.
-        float mapCell(vec3 p, float cz) {
+        // X is reflected onto the side being sampled. The camera is always inside the
+        // central aisle, so a forward ray can reach only one side's walls and trusses.
+        float mapCell(vec3 p, float cz, float side, vec3 invRay, bool trace) {
             float lz = p.z - (cz + 0.5) * CELL_SPAN;
-            float side = p.x >= 0.0 ? 1.0 : -1.0;
-            float ax = abs(p.x);
+            float ax = p.x;
 
             float h1 = hash21(vec2(cz, side * 1.7 + 3.1));
             float h2 = hash21(vec2(cz * 1.37 + 7.2, side * 2.9));
@@ -331,45 +359,99 @@ object SpaceMasterShaders {
             // Stepped brutalist superstructure monolith block spanning this bay
             float wallX = 1.48 + 0.30 * h1;
             float upperSetback = 0.34 + 0.22 * h2;
-            float lowerSlab = sdBox(vec3(ax - (wallX + 1.5), p.y + 0.65, lz), vec3(1.5, 1.85, CELL_SPAN * 0.5 + 0.02));
-            float upperSlab = sdBox(vec3(ax - (wallX + upperSetback + 1.5), p.y - 1.95, lz), vec3(1.5, 1.55, CELL_SPAN * 0.5 + 0.02));
+            float lowerSlab = canyonBox(vec3(ax - (wallX + 1.5), p.y + 0.65, lz), vec3(1.5, 1.85, CELL_SPAN * 0.5 + 0.02), invRay, trace);
+            float upperSlab = canyonBox(vec3(ax - (wallX + upperSetback + 1.5), p.y - 1.95, lz), vec3(1.5, 1.55, CELL_SPAN * 0.5 + 0.02), invRay, trace);
             float dWall = min(lowerSlab, upperSlab);
 
             // Protruding vertical armored buttress rib
             float ribHalfZ = 0.28 + 0.30 * h3;
             float ribDepth = 0.24 + 0.28 * h2;
             float ribTop = 1.35 + 1.45 * h1;
-            float dRib = sdBox(vec3(ax - (wallX - ribDepth * 0.48), p.y - (ribTop * 0.5 - 1.15), lz), vec3(ribDepth * 0.5, ribTop * 0.5 + 1.15, ribHalfZ));
+            float dRib = canyonBox(vec3(ax - (wallX - ribDepth * 0.48), p.y - (ribTop * 0.5 - 1.15), lz), vec3(ribDepth * 0.5, ribTop * 0.5 + 1.15, ribHalfZ), invRay, trace);
 
             // Cantilevered docking balcony / armor fin
             float ledgeY = -0.45 + 1.35 * h2;
             float ledgeOut = 0.26 + 0.22 * h3;
-            float dLedge = sdBox(vec3(ax - (wallX - ledgeOut * 0.42), p.y - ledgeY, lz - (h1 - 0.5) * 0.65), vec3(ledgeOut * 0.5, 0.11 + 0.06 * h1, 0.68 + 0.35 * h3));
+            float dLedge = canyonBox(vec3(ax - (wallX - ledgeOut * 0.42), p.y - ledgeY, lz - (h1 - 0.5) * 0.65), vec3(ledgeOut * 0.5, 0.11 + 0.06 * h1, 0.68 + 0.35 * h3), invRay, trace);
 
             float d = min(dWall, min(dRib, dLedge));
 
             // Monumental sky-bridge gantry spanning overhead every 3rd bay
             if (mod(cz, 3.0) < 0.5) {
                 float gantryY = 2.08 + 0.36 * hash11(cz * 0.31 + 1.9);
-                float dBridge = sdBox(vec3(p.x, p.y - gantryY, lz), vec3(2.9, 0.16, 0.40));
-                float dTruss = sdBox(vec3(abs(p.x) - 0.66, p.y - (gantryY - 0.26), lz), vec3(0.09, 0.22, 0.16));
+                float dBridge = canyonBox(vec3(p.x, p.y - gantryY, lz), vec3(2.9, 0.16, 0.40), invRay, trace);
+                float dTruss = canyonBox(vec3(p.x - 0.66, p.y - (gantryY - 0.26), lz), vec3(0.09, 0.22, 0.16), invRay, trace);
                 d = min(d, min(dBridge, dTruss));
             }
             return d;
         }
 
-        // Exact 2-cell SDF: always checks current cell AND nearest Z neighbor -> zero slicing artifacts!
-        float mapCanyon(vec3 p) {
+        // Clip to one deck rail in XY, then step over the 16 cm gap if necessary.
+        float railHit(vec3 ro, vec3 invRay, float x) {
+            vec2 t0 = (vec2(x - 0.14, -2.24) - ro.xy) * invRay.xy;
+            vec2 t1 = (vec2(x + 0.14, -1.92) - ro.xy) * invRay.xy;
+            float enter = max(min(t0.x, t1.x), t1.y);
+            float leave = min(max(t0.x, t1.x), t0.y);
+            if (enter > leave) return MISS;
+            float z = mod(ro.z + enter / invRay.z - 0.08, 1.6);
+            if (z > 1.44) enter += (1.6 - z) * invRay.z;
+            return enter <= leave ? enter : MISS;
+        }
+
+        float traceCanyon(vec3 ro, vec3 rd) {
+            float side = rd.x >= 0.0 ? 1.0 : -1.0;
+            ro.x *= side;
+            rd.x = max(abs(rd.x), 1e-6);
+            rd.y = abs(rd.y) < 1e-6 ? 1e-6 : rd.y;
+            vec3 invRay = 1.0 / rd;
+            float best = MISS;
+            if (rd.y < 0.0) {
+                best = min(best, (-2.24 - ro.y) * invRay.y);
+                best = min(best, canyonBox(vec3(ro.x, ro.y + 2.14, 0.0), vec3(0.16, 0.10, 40.0), invRay, true));
+                best = min(best, railHit(ro, invRay, 0.42));
+                if (ro.x < -0.28) best = min(best, railHit(ro, invRay, -0.42));
+            }
+
+            // Skip the empty aisle. No buttress reaches inside X=0.97 and no
+            // cross-aisle truss hangs below Y=1.60. Keep the 2 cm slab overlap.
+            float first = (0.96 - ro.x) * invRay.x;
+            float last = min(best, 34.0);
+            if (rd.y > 0.0) {
+                first = min(first, (1.59 - ro.y) * invRay.y);
+                last = min(last, (3.51 - ro.y) * invRay.y);
+            }
+            if (first > last) return best;
+            float cz = floor((ro.z + rd.z * first - 0.021) / CELL_SPAN);
+            // The 34-unit far plane spans at most 12 bays including partial ends.
+            for (int i = 0; i < 12; ++i) {
+                best = min(best, mapCell(ro, cz, side, invRay, true));
+                cz += 1.0;
+                if (cz * CELL_SPAN - 0.021 > ro.z + rd.z * min(last, best)) break;
+            }
+            return best;
+        }
+
+        // Evaluate only boxes close enough to affect a bevel or occlusion probe.
+        float mapCanyon(vec3 p, float reach) {
             float cz = floor(p.z / CELL_SPAN);
             float lz = p.z - (cz + 0.5) * CELL_SPAN;
             float czNext = cz + (lz >= 0.0 ? 1.0 : -1.0);
 
-            float dArch = min(mapCell(p, cz), mapCell(p, czNext));
+            float side = p.x >= 0.0 ? 1.0 : -1.0;
+            p.x = abs(p.x);
+            float dArch = reach;
+            if (p.x + reach >= 0.96 || p.y + reach >= 1.59) {
+                dArch = mapCell(p, cz, side, vec3(0.0), false);
+                if (abs(lz) + reach >= CELL_SPAN * 0.5 - 0.021) {
+                    dArch = min(dArch, mapCell(p, czNext, side, vec3(0.0), false));
+                }
+            }
+            if (p.y - reach > -1.92) return dArch;
 
             // Smooth continuous lower chasm deck with recessed twin plasma conduit rails
             float dFloor = p.y + 2.24;
-            float dRail = sdBox(vec3(abs(p.x) - 0.42, p.y + 2.08, mod(p.z, 1.6) - 0.8), vec3(0.14, 0.16, 0.72));
-            float dCenterKeep = sdBox(vec3(p.x, p.y + 2.14, 0.0), vec3(0.16, 0.10, 1e4));
+            float dRail = canyonBox(vec3(abs(p.x) - 0.42, p.y + 2.08, mod(p.z, 1.6) - 0.8), vec3(0.14, 0.16, 0.72), vec3(0.0), false);
+            float dCenterKeep = canyonBox(vec3(p.x, p.y + 2.14, 0.0), vec3(0.16, 0.10, 1e4), vec3(0.0), false);
 
             return min(dArch, min(dFloor, min(dRail, dCenterKeep)));
         }
@@ -377,10 +459,10 @@ object SpaceMasterShaders {
         vec3 calcCanyonNormal(vec3 p) {
             const vec2 e = vec2(0.0045, -0.0045);
             return normalize(
-                e.xyy * mapCanyon(p + e.xyy) +
-                e.yyx * mapCanyon(p + e.yyx) +
-                e.yxy * mapCanyon(p + e.yxy) +
-                e.xxx * mapCanyon(p + e.xxx)
+                e.xyy * mapCanyon(p + e.xyy, 0.010) +
+                e.yyx * mapCanyon(p + e.yyx, 0.010) +
+                e.yxy * mapCanyon(p + e.yxy, 0.010) +
+                e.xxx * mapCanyon(p + e.xxx, 0.010)
             );
         }
 
@@ -431,31 +513,37 @@ object SpaceMasterShaders {
             vec3 up = cross(fwd, right);
             vec3 rd = normalize(fwd * 1.34 + right * uv.x + up * uv.y);
 
-            // 1. Deep-space zenith sky & crisp high-contrast crescent moon looming beyond the monoliths
-            vec2 skyUv = vec2(atan(rd.x, max(rd.z, 0.01)), rd.y);
+            // 1. Intersect the architecture directly, walking bays front to back.
+            float maxDist = 34.0;
+            float distTotal = traceCanyon(ro, rd);
+            bool hit = distTotal <= maxDist;
             vec3 skyCol = uBg * 0.45;
-            skyCol += uPrimary * 0.12 * smoothstep(0.45, -0.15, rd.y);
-            skyCol += spaceStarLayer(skyUv * 1.5, 16.0, uTime, 9.4, 0.78) * smoothstep(-0.04, 0.18, rd.y) * 1.15;
-            skyCol += spaceStarLayer(skyUv * 1.5 + 0.4, 28.0, uTime * 0.7, 31.1, 0.87) * smoothstep(0.04, 0.26, rd.y) * 0.68;
+            if (!hit || distTotal > 12.0) {
+                // 2. Deep-space zenith sky & crisp high-contrast crescent moon looming beyond the monoliths
+                vec2 skyUv = vec2(atan(rd.x, max(rd.z, 0.01)), rd.y);
+                skyCol += uPrimary * 0.12 * smoothstep(0.45, -0.15, rd.y);
+                skyCol += spaceStarLayer(skyUv * 1.5, 16.0, uTime, 9.4, 0.78) * smoothstep(-0.04, 0.18, rd.y) * 1.15;
+                skyCol += spaceStarLayer(skyUv * 1.5 + 0.4, 28.0, uTime * 0.7, 31.1, 0.87) * smoothstep(0.04, 0.26, rd.y) * 0.68;
 
-            // Off-center sculpted pale ice-slate crescent world (crisp 3D noise relief, zero banded artifacts)
-            vec2 moonCenter = vec2(0.07 - par.x * 0.05, 0.27 - par.y * 0.04);
-            vec2 md = skyUv - moonCenter;
-            float mr = length(md);
-            float moonR = 0.155;
-            if (mr < moonR * 1.42) {
-                float sunBias = smoothstep(-0.14, 0.12, md.x * 0.8 + md.y * 0.6);
-                float limbHalo = exp(-max(mr - moonR, 0.0) * 34.0) * sunBias;
-                skyCol += mix(uPrimary, uAccent, 0.55) * limbHalo * 0.34;
-                if (mr < moonR) {
-                    float mz = sqrt(max(moonR * moonR - mr * mr, 0.0));
-                    vec3 mn = normalize(vec3(md.x, md.y, mz));
-                    vec3 mLight = normalize(vec3(0.76, 0.52, -0.18));
-                    float diff = max(dot(mn, mLight), 0.0);
-                    float fineRelief = noise3(mn * 9.5 + 1.4) * 0.6 + noise3(mn * 21.0 + 5.2) * 0.4;
-                    float crescent = pow(1.0 - max(mn.z, 0.0), 3.4) * smoothstep(-0.10, 0.45, dot(mn, mLight));
-                    vec3 moonCol = uBg * 0.25 + mix(uPrimary, uAccent, 0.62) * (diff * (0.42 + 0.42 * fineRelief) + crescent * 1.15);
-                    skyCol = mix(skyCol, moonCol, smoothstep(moonR, moonR - 0.004, mr));
+                // Off-center sculpted pale ice-slate crescent world (crisp 3D noise relief, zero banded artifacts)
+                vec2 moonCenter = vec2(0.07 - par.x * 0.05, 0.27 - par.y * 0.04);
+                vec2 md = skyUv - moonCenter;
+                float mr = length(md);
+                float moonR = 0.155;
+                if (mr < moonR * 1.42) {
+                    float sunBias = smoothstep(-0.14, 0.12, md.x * 0.8 + md.y * 0.6);
+                    float limbHalo = exp(-max(mr - moonR, 0.0) * 34.0) * sunBias;
+                    skyCol += mix(uPrimary, uAccent, 0.55) * limbHalo * 0.34;
+                    if (mr < moonR) {
+                        float mz = sqrt(max(moonR * moonR - mr * mr, 0.0));
+                        vec3 mn = normalize(vec3(md.x, md.y, mz));
+                        vec3 mLight = normalize(vec3(0.76, 0.52, -0.18));
+                        float diff = max(dot(mn, mLight), 0.0);
+                        float fineRelief = noise3(mn * 9.5 + 1.4) * 0.6 + noise3(mn * 21.0 + 5.2) * 0.4;
+                        float crescent = pow(1.0 - max(mn.z, 0.0), 3.4) * smoothstep(-0.10, 0.45, dot(mn, mLight));
+                        vec3 moonCol = uBg * 0.25 + mix(uPrimary, uAccent, 0.62) * (diff * (0.42 + 0.42 * fineRelief) + crescent * 1.15);
+                        skyCol = mix(skyCol, moonCol, smoothstep(moonR, moonR - 0.004, mr));
+                    }
                 }
             }
 
@@ -465,29 +553,13 @@ object SpaceMasterShaders {
             skyCol += mix(uPrimary, uAccent, 0.28) * vanishGlow * 0.58;
             skyCol += mix(uSecondary, uAccent, 0.55) * lowBeacon * 0.62;
 
-            // 2. Raymarch the 3D brutalist megastructure canyon
-            float distTotal = 0.0;
-            float maxDist = 34.0;
-            bool hit = false;
-            for (int i = 0; i < 52; i++) {
-                vec3 pos = ro + rd * distTotal;
-                float d = mapCanyon(pos);
-                if (d < 0.0024 * (1.0 + 0.065 * distTotal)) {
-                    hit = true;
-                    break;
-                }
-                distTotal += d * 0.95;
-                if (distTotal > maxDist) break;
-                if (rd.y > 0.34 && pos.y > 3.2 && abs(pos.x) < 1.38) break;
-            }
-
             vec3 col = skyCol;
             if (hit) {
                 vec3 pos = ro + rd * distTotal;
                 vec3 n = calcCanyonNormal(pos);
 
                 // Architectural 2-tap ambient occlusion for deep structural weight
-                float ao = clamp((mapCanyon(pos + n * 0.14) / 0.14) * 0.55 + (mapCanyon(pos + n * 0.45) / 0.45) * 0.45, 0.10, 1.0);
+                float ao = clamp((mapCanyon(pos + n * 0.14, 0.14) / 0.14) * 0.55 + (mapCanyon(pos + n * 0.45, 0.45) / 0.45) * 0.45, 0.10, 1.0);
 
                 // Crisp beveled armored hull paneling & sub-panel seams
                 vec2 wallUv = abs(n.x) > 0.5 ? pos.zy : (abs(n.y) > 0.5 ? pos.xz : pos.xy);
@@ -555,6 +627,7 @@ object SpaceMasterShaders {
                 float fogAmount = 1.0 - exp(-distTotal * distTotal * 0.0020);
                 vec3 fogCol = mix(uBg * 0.75 + uPrimary * 0.16, mix(uPrimary, uAccent, 0.30) * 0.50, vanishGlow);
                 col = mix(litHull, fogCol, clamp(fogAmount, 0.0, 0.96));
+                col = mix(col, skyCol, smoothstep(12.0, maxDist, distTotal));
             }
 
             // 3. Sweeping volumetric xenon searchlights slicing diagonally across the misty chasm
@@ -609,25 +682,23 @@ object SpaceMasterShaders {
                     vec2 o = vec2(hash21(ip + g + 1.3), hash21(ip + g + 9.7));
                     vec2 r = g + o - fp;
                     float d = dot(r, r);
-                    if (d < f1) {
-                        f2 = f1;
-                        f1 = d;
-                    } else if (d < f2) {
-                        f2 = d;
-                    }
+                    f2 = min(f2, max(f1, d));
+                    f1 = min(f1, d);
                 }
             }
             return vec2(sqrt(f1), sqrt(f2) - sqrt(f1));
         }
 
         // Swirling 3D storm-cloud bands with crisp cyclonic filaments (completely singularity-free!).
-        float cloudField3(vec3 rn, float t) {
-            vec3 p = rn * vec3(7.2, 9.8, 7.2);
-            vec3 warp = vec3(
+        vec3 cloudWarp(vec3 p) {
+            return vec3(
                 fbm3(p * 0.58 + vec3(4.1, -1.7, 2.3)),
                 fbm3(p * 0.58 + vec3(-2.8, 5.4, -3.1)),
                 fbm3(p * 0.58 + vec3(1.9, -4.2, 6.2))
             ) - 0.5;
+        }
+
+        float cloudField3(vec3 p, vec3 warp, float t) {
             float c1 = fbm3(p + warp * 2.1 + vec3(t * 0.03, 0.0, 0.0));
             float c2 = noise3(p * 3.4 + warp * 3.2 - vec3(t * 0.04, 0.0, 0.0));
             return smoothstep(0.47, 0.77, c1 * 0.70 + c2 * 0.30);
@@ -770,14 +841,24 @@ object SpaceMasterShaders {
                     }
 
                     // Swirling 3D storm clouds casting real directional shadows onto oceans & cities beneath
-                    float cloud = cloudField3(rn, t);
-                    vec3 sunLocal = vec3(
-                        dot(sunDir, eEast) * cSpin - dot(sunDir, eNorth) * sSpin,
-                        dot(sunDir, eEast) * sSpin + dot(sunDir, eNorth) * cSpin,
-                        dot(sunDir, ePole)
-                    );
-                    vec3 sunTan = normalize(sunLocal - rn * dot(sunLocal, rn) + vec3(0.0001));
-                    float cloudTowardSun = cloudField3(normalize(rn + sunTan * 0.014), t);
+                    // Adjacent sun and surface samples use the same low-frequency
+                    // flow. Cast the second sample only where light can reach.
+                    const vec3 cloudScale = vec3(7.2, 9.8, 7.2);
+                    vec3 cloudPos = rn * cloudScale;
+                    vec3 warp = cloudWarp(cloudPos);
+                    float cloud = cloudField3(cloudPos, warp, t);
+                    float cloudTowardSun = cloud;
+                    if (ndotl > -0.18) {
+                        vec3 sunLocal = vec3(
+                            dot(sunDir, eEast) * cSpin - dot(sunDir, eNorth) * sSpin,
+                            dot(sunDir, eEast) * sSpin + dot(sunDir, eNorth) * cSpin,
+                            dot(sunDir, ePole)
+                        );
+                        vec3 sunTan = normalize(sunLocal - rn * dot(sunLocal, rn) + vec3(0.0001));
+                        vec3 shadowPos = normalize(rn + sunTan * 0.014) * cloudScale;
+                        float shadow = cloudField3(shadowPos, warp, t);
+                        cloudTowardSun = mix(cloud, shadow, smoothstep(-0.18, -0.12, ndotl));
+                    }
                     float cloudShadow = smoothstep(0.20, 0.72, cloudTowardSun);
                     float cloudSculpt = clamp(0.62 + 1.35 * (cloud - cloudTowardSun), 0.20, 1.50);
 

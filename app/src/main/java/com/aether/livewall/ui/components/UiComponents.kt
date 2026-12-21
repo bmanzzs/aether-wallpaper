@@ -1,22 +1,14 @@
 package com.aether.livewall.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.SurfaceTexture
-import android.os.Build
 import android.view.MotionEvent
-import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -50,6 +42,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,9 +91,11 @@ import com.aether.livewall.render.ThumbnailRenderer
 import com.aether.livewall.ui.theme.AetherColors
 import com.aether.livewall.ui.theme.AetherMotion
 import com.aether.livewall.ui.theme.LocalAetherAccent
-import java.util.concurrent.atomic.AtomicBoolean
+import androidx.compose.ui.unit.IntSize
+import com.aether.livewall.render.FramePolicy
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Tactile 2028 spring press-compression modifier with subtle haptic feedback.
@@ -141,6 +137,8 @@ fun LiveWallpaperSurface(
     modifier: Modifier = Modifier,
     targetFps: Int = 60,
     shaderScale: Float = 0.75f,
+    paused: Boolean = false,
+    thermalLimit: Int = 120,
     interactiveRipples: Boolean = true,
     swipeOffset: Float = 0.5f,
     onDragSwipeDelta: ((Float) -> Unit)? = null,
@@ -149,17 +147,14 @@ fun LiveWallpaperSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     var renderThread by remember { mutableStateOf<EglRenderThread?>(null) }
 
-    LaunchedEffect(config) {
-        renderThread?.updateConfig(config)
-    }
-    LaunchedEffect(targetFps) {
-        renderThread?.updateTargetFps(targetFps)
-    }
-    LaunchedEffect(shaderScale) {
-        renderThread?.updateShaderScale(shaderScale)
-    }
-    LaunchedEffect(swipeOffset) {
-        renderThread?.setSwipeOffset(swipeOffset)
+    SideEffect {
+        renderThread?.apply {
+            setPausedForPowerSave(paused)
+            updateThermalCapFps(thermalLimit)
+            updateConfig(config)
+            updateTargetFps(targetFps)
+            setSwipeOffset(swipeOffset)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -177,100 +172,74 @@ fun LiveWallpaperSurface(
         }
     }
 
-    var latestConfig by remember { mutableStateOf(config) }
-    var latestFps by remember { mutableStateOf(targetFps) }
-    var latestScale by remember { mutableStateOf(shaderScale) }
-    var latestRipples by remember { mutableStateOf(interactiveRipples) }
-    var latestSwipe by remember { mutableStateOf(swipeOffset) }
-    var latestMoveDelta by remember { mutableStateOf(onDragMoveDelta) }
-    var latestSwipeDelta by remember { mutableStateOf(onDragSwipeDelta) }
-    latestConfig = config
-    latestFps = targetFps
-    latestScale = shaderScale
-    latestRipples = interactiveRipples
-    latestSwipe = swipeOffset
-    latestMoveDelta = onDragMoveDelta
-    latestSwipeDelta = onDragSwipeDelta
+    val latestConfig by rememberUpdatedState(config)
+    val latestFps by rememberUpdatedState(targetFps)
+    val latestPaused by rememberUpdatedState(paused)
+    val latestThermal by rememberUpdatedState(thermalLimit)
+    val latestRipples by rememberUpdatedState(interactiveRipples)
+    val latestSwipe by rememberUpdatedState(swipeOffset)
+    val latestMoveDelta by rememberUpdatedState(onDragMoveDelta)
+    val latestSwipeDelta by rememberUpdatedState(onDragSwipeDelta)
 
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.onSizeChanged { previewSize = it },
+        // A separate layer lets SurfaceFlinger composite the wallpaper without invalidating the
+        // Compose controls every frame. Only this in-app SurfaceView supports fixed buffers.
+        // WallpaperService holders always keep the system size and use the renderer's FBO.
+        update = { view ->
+            val (w, h) = previewSize
+            if (config.kind == WallpaperKind.SHADER && shaderScale < 1f && w > 0 && h > 0) {
+                val scale = FramePolicy.scale(config.shaderKind, w, h, shaderScale, 0, 120)
+                view.holder.setFixedSize((w * scale).roundToInt().coerceAtLeast(1),
+                    (h * scale).roundToInt().coerceAtLeast(1))
+            } else {
+                view.holder.setSizeFromLayout()
+            }
+        },
         factory = { context ->
             var lastMoveRipple = 0L
             var lastX = 0f
             var lastY = 0f
-            TextureView(context).apply {
-                isOpaque = true
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    private var activeThread: EglRenderThread? = null
-                    private var stoppedFlag: AtomicBoolean? = null
-                    private var releaseTextureInCallback: AtomicBoolean? = null
+            SurfaceView(context).apply {
+                holder.addCallback(object : SurfaceHolder.Callback {
+                    private var active: EglRenderThread? = null
 
-                    override fun onSurfaceTextureAvailable(
-                        surface: SurfaceTexture,
-                        width: Int,
-                        height: Int
-                    ) {
-                        val windowSurface = Surface(surface)
-                        val stopped = AtomicBoolean(false)
-                        val releaseTex = AtomicBoolean(false)
-                        val displayHz = if (Build.VERSION.SDK_INT >= 30) {
-                            runCatching { context.display?.refreshRate }.getOrNull()
-                        } else null
+                    override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                        if (active != null) {
+                            active?.updateSize(w, h, width, height)
+                            return
+                        }
                         val thread = EglRenderThread(
-                            windowSurface = windowSurface,
-                            initialWidth = width,
-                            initialHeight = height,
+                            windowSurface = holder.surface,
+                            initialWidth = w,
+                            initialHeight = h,
                             initialConfig = latestConfig,
                             initialFps = latestFps,
-                            initialShaderScale = latestScale,
-                            displayRefreshHz = displayHz?.takeIf { it >= 24f } ?: 60f,
-                            frameRateSurface = windowSurface,
-                            nameTag = "AetherPreviewGL",
-                            onStopped = {
-                                runCatching { windowSurface.release() }
-                                stopped.set(true)
-                                if (releaseTex.get()) {
-                                    runCatching { surface.release() }
-                                }
-                            }
+                            // The view already applied the base scale. Only adapt further under load.
+                            initialShaderScale = 1f,
+                            nameTag = "AetherPreviewGL"
                         )
-                        activeThread = thread
-                        stoppedFlag = stopped
-                        releaseTextureInCallback = releaseTex
+                        thread.updateSize(w, h, width, height)
+                        thread.setVisible(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                        thread.setPausedForPowerSave(latestPaused)
+                        thread.updateThermalCapFps(latestThermal)
                         thread.setSwipeOffset(latestSwipe)
-                        thread.start()
+                        active = thread
                         renderThread = thread
+                        thread.start()
                     }
 
-                    override fun onSurfaceTextureSizeChanged(
-                        surface: SurfaceTexture,
-                        width: Int,
-                        height: Int
-                    ) {
-                        activeThread?.updateSize(width, height)
+                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                        val thread = active ?: return
+                        active = null
+                        if (renderThread === thread) renderThread = null
+                        thread.requestStop()
+                        thread.join()
                     }
-
-                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                        val t = activeThread
-                        val stopped = stoppedFlag
-                        val releaseTex = releaseTextureInCallback
-                        activeThread = null
-                        stoppedFlag = null
-                        releaseTextureInCallback = null
-                        renderThread = null
-                        if (t == null || stopped == null || releaseTex == null) return true
-                        releaseTex.set(true)
-                        t.requestStop()
-                        return if (stopped.get()) {
-                            releaseTex.set(false)
-                            true
-                        } else {
-                            false
-                        }
-                    }
-
-                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                }
+                })
 
                 setOnTouchListener { _, event ->
                     when (event.actionMasked) {
@@ -321,12 +290,12 @@ fun WallpaperThumbImage(
 ) {
     val context = LocalContext.current
     val palette = PalettePreset.byId(config.paletteId)
-    val key = ThumbnailRenderer.cacheKey(config)
+    val key = remember(config) { ThumbnailRenderer.cacheKey(config) }
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(ThumbnailRenderer.getCached(config)) }
 
     LaunchedEffect(key) {
         if (bitmap == null) {
-            val rendered = withContext(Dispatchers.IO) {
+            val rendered = runInterruptible(Dispatchers.IO) {
                 ThumbnailRenderer.loadOrRender(context, config)
             }
             bitmap = rendered
@@ -416,8 +385,7 @@ fun GlassCard(
 }
 
 /**
- * Living iridescent 2028 primary CTA button with adaptive palette morphing,
- * subtle animated optical sheen sweep, and spring press physics.
+ * Static edge highlights keep the glass treatment without driving idle UI frames.
  */
 @Composable
 fun GlowingPrimaryButton(
@@ -428,17 +396,6 @@ fun GlowingPrimaryButton(
 ) {
     val accent = LocalAetherAccent.current
     val shape = RoundedCornerShape(19.dp)
-    val shimmerAnim = rememberInfiniteTransition(label = "btnSheen")
-    val sheenProgress by shimmerAnim.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sheenPos"
-    )
-
     val startCol = lerp(accent.primary, Color.White, 0.14f)
     val midCol = lerp(accent.primary, accent.secondary, 0.52f)
     val endCol = lerp(accent.secondary, accent.highlight, 0.22f)
@@ -461,17 +418,6 @@ fun GlowingPrimaryButton(
                 onDrawBehind {
                     drawRect(baseBrush)
                     drawRect(topHighlight)
-                    val sx = size.width * sheenProgress
-                    val sheen = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.30f),
-                            Color.Transparent
-                        ),
-                        start = Offset(sx - size.width * 0.28f, 0f),
-                        end = Offset(sx + size.width * 0.28f, size.height)
-                    )
-                    drawRect(sheen)
                 }
             }
             .border(
@@ -790,7 +736,7 @@ enum class MainTab(val label: String, val icon: AetherIconKind) {
 
 /**
  * 2028 Spatial Floating Glass Dock with adaptive-accent liquid spring indicator,
- * specular crystal catch-light, icon lift physics, and subtle breathing setup beacon.
+ * specular crystal catch-light, icon lift physics, and setup indicator.
  */
 @Composable
 fun FloatingBottomBar(
@@ -801,17 +747,6 @@ fun FloatingBottomBar(
 ) {
     val accent = LocalAetherAccent.current
     val haptics = LocalHapticFeedback.current
-    val pulseAnim = rememberInfiniteTransition(label = "setupBeacon")
-    val beaconAlpha by pulseAnim.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beaconPulse"
-    )
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -960,7 +895,7 @@ fun FloatingBottomBar(
                                             .align(Alignment.TopEnd)
                                             .offset(x = 4.dp, y = (-2).dp)
                                             .clip(CircleShape)
-                                            .background(AetherColors.Amber.copy(alpha = beaconAlpha))
+                                            .background(AetherColors.Amber)
                                             .border(1.dp, Color(0xFF0A0E1B), CircleShape)
                                     )
                                 }
@@ -1048,21 +983,8 @@ fun StatusBadge(
     text: String,
     toneColor: Color,
     modifier: Modifier = Modifier,
-    pulsing: Boolean = false
+    glow: Boolean = false
 ) {
-    val pulseAlpha = if (pulsing) {
-        val anim = rememberInfiniteTransition(label = "badgePulse")
-        anim.animateFloat(
-            initialValue = 0.25f,
-            targetValue = 0.85f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1500, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "dotGlow"
-        ).value
-    } else 0f
-
     Surface(
         modifier = modifier,
         color = Color(0xB2060914),
@@ -1081,12 +1003,12 @@ fun StatusBadge(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (pulsing) {
+                if (glow) {
                     Box(
                         modifier = Modifier
                             .size(11.dp)
                             .clip(CircleShape)
-                            .background(toneColor.copy(alpha = pulseAlpha * 0.45f))
+                            .background(toneColor.copy(alpha = 0.26f))
                     )
                 }
                 Box(

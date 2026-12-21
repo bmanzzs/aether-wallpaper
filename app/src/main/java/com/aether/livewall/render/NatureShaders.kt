@@ -97,34 +97,39 @@ object NatureShaders {
             float mist = smoothstep(0.45, 0.79, clouds) * exp(-abs(sky.y - 0.32) * 3.5);
             col = mix(col, uSecondary * 0.12 + uPrimary * 0.18 + uAccent * 0.19, mist * 0.76);
 
-            // Overlapping ridges get darker and move faster toward the viewer.
+            // A four-octave ridge has a known height envelope. Sample its
+            // detailed silhouette only between the solid bank and open sky.
+            float fog = exp(-q.y * 8.0) * (0.6 + 0.7 * clouds);
+            vec3 land = mix(uSecondary, uPrimary, 0.40 + fog * 0.48);
             for (int i = 0; i < 4; ++i) {
                 float k = float(i);
                 float x = q.x + (k - 1.6) * par.x * 0.016;
-                float n = fbm4(vec2(x * 4.2 + 1.7, 5.3 + k * 2.8));
                 float slope = abs(x - 0.145 * sin(1.3 + k * 3.5));
-                float ridge = 0.166 - 0.055 * k + slope * (0.32 - 0.048 * k)
-                            + (n - 0.5) * (0.29 - 0.062 * k);
-                float y = q.y - ridge;
-                float mask = inside(y, pixel());
-                if (i >= 2 && y < 0.19) {
-            float h = i == 2 ? 0.083 : 0.056 + 0.08 * smoothstep(0.2, 0.55, slope);
-            mask = max(mask, pineLine(vec2(x, y), i == 2 ? 0.021 : 0.028, h, 3.0 + k));
-            mask = max(mask, pineLine(vec2(x + 0.12, y), 0.014, h * 0.53, 9.0 + k));
+                float base = 0.166 - 0.055 * k + slope * (0.32 - 0.048 * k);
+                float amplitude = 0.29 - 0.062 * k;
+                float tree = i < 2 ? 0.0 : (i == 2 ? 0.083 : 0.056 + 0.08 * smoothstep(0.2, 0.55, slope));
+                if (q.y > base + 0.44 * amplitude + tree + pixel()) continue;
+                float mask = 1.0;
+                if (q.y >= base - 0.5 * amplitude - pixel()) {
+                    float n = fbm4(vec2(x * 4.2 + 1.7, 5.3 + k * 2.8));
+                    float y = q.y - (base + (n - 0.5) * amplitude);
+                    mask = inside(y, pixel());
+                    if (i >= 2 && y > -pixel() && y < tree + pixel()) {
+                        mask = max(mask, pineLine(vec2(x, y), i == 2 ? 0.021 : 0.028, tree, 3.0 + k));
+                        mask = max(mask, pineLine(vec2(x + 0.12, y), 0.014, tree * 0.53, 9.0 + k));
+                    }
                 }
-                float fog = exp(-q.y * 8.0) * (0.6 + 0.7 * clouds);
-                vec3 land = mix(uSecondary, uPrimary, 0.40 + fog * 0.48);
-        land *= (0.145 + fog * 0.44) * exp(-k * 0.64);
-                col = mix(col, land + uBg * 0.32, mask);
+                vec3 ridge = land * ((0.145 + fog * 0.44) * exp(-k * 0.64));
+                col = mix(col, ridge + uBg * 0.32, mask);
             }
             col += uPrimary * 0.085 * exp(-q.y * 74.0);
-    float shore = smoothstep(0.26, 0.50, abs(q.x + 0.02 + par.x * 0.035));
-    if (shore > 0.0 && q.y < 0.44) {
-        vec2 front = vec2(q.x + par.x * 0.035, q.y - 0.065 * shore);
-        float silhouette = max(inside(front.y, pixel()),
-            pineLine(front, 0.079, 0.36 * shore, 9.1));
-        col = mix(col, uBg * 0.36, silhouette);
-    }
+            float shore = smoothstep(0.26, 0.50, abs(q.x + 0.02 + par.x * 0.035));
+            if (shore > 0.0 && q.y < 0.44) {
+                vec2 front = vec2(q.x + par.x * 0.035, q.y - 0.065 * shore);
+                float silhouette = max(inside(front.y, pixel()),
+                    pineLine(front, 0.079, 0.36 * shore, 9.1));
+                col = mix(col, uBg * 0.36, silhouette);
+            }
             if (uv.y < 0.0) {
                 float path = exp(-sq(m.x / (0.09 + 0.13 * depth)));
                 float glint = smoothstep(0.22, 0.55, wave) * exp(-depth * 1.7);
@@ -139,7 +144,10 @@ object NatureShaders {
 
     val GLASSWING_FRAG = shader("""
         // The forewing and hindwing use separate fans of veins radiating from the thorax.
-vec3 wing(vec3 back, vec2 q, bool top, float shine) {
+        vec3 wing(vec3 back, vec2 q, bool top, float shine) {
+            // Angular and radial limits include the soft outer halo.
+            if (dot(q,q) > (top ? 0.300 : 0.256)) return back;
+            if (top ? (q.y < -0.40 * q.x - 0.001) : (q.y > 0.34 * q.x + 0.001)) return back;
             float r = length(q);
             float a = atan(q.y, max(q.x, 0.0001));
             float radius;
@@ -210,15 +218,17 @@ vec3 wing(vec3 back, vec2 q, bool top, float shine) {
                 float shine = 2.2 * hinge + sin(0.88 * t) - q.x * 2.2;
         col = wing(col, w + vec2(0.0, 0.008), false, shine);
         col = wing(col, w - vec2(0.0, 0.031), true, shine);
-                float y = q.y + 0.028;
-                float body = length(vec2(q.x, y * 0.139)) - 0.014;
-                body = min(body, length(q - vec2(0.0, 0.055)) - 0.016);
-        float f = clamp((q.y - 0.058) / 0.155, 0.0, 1.0);
-        float feeler = length(vec2(abs(q.x) - (0.006 + f * (0.016 + 0.051 * f)),
-                                   q.y - 0.058 - f * 0.155)) - 0.0013;
-        body = min(body, min(feeler, length(vec2(abs(q.x) - 0.073, q.y - 0.213)) - 0.004));
-        vec3 velvet = uBg + uSecondary * 0.055 + uAccent * exp(-abs(body) * 520.0) * 0.85;
-                col = mix(col, velvet, inside(body, pixel()));
+                if (abs(q.x) < 0.084 + pixel()) {
+                    float y = q.y + 0.028;
+                    float body = length(vec2(q.x, y * 0.139)) - 0.014;
+                    body = min(body, length(q - vec2(0.0, 0.055)) - 0.016);
+                    float f = clamp((q.y - 0.058) / 0.155, 0.0, 1.0);
+                    float feeler = length(vec2(abs(q.x) - (0.006 + f * (0.016 + 0.051 * f)),
+                    q.y - 0.058 - f * 0.155)) - 0.0013;
+                    body = min(body, min(feeler, length(vec2(abs(q.x) - 0.073, q.y - 0.213)) - 0.004));
+                    vec3 velvet = uBg + uSecondary * 0.055 + uAccent * exp(-abs(body) * 520.0) * 0.85;
+                    col = mix(col, velvet, inside(body, pixel()));
+                }
             }
             col += uAccent * motes(p + 0.12 * par, 6.4, 0.24, 0.013, 7.6) * 1.14;
             return col;
@@ -246,7 +256,8 @@ vec3 wing(vec3 back, vec2 q, bool top, float shine) {
                     float k = float(i);
                     float phase = t * 0.58 - k * 0.64;
                     float reach = (0.445 - 0.061 * k) * (1.0 + 0.11 * sin(phase));
-                    if (r > reach + 0.045) continue;
+                    // Each successive whorl is shorter, including at peak bloom.
+                    if (r > reach + 0.045) break;
                     float x = r / reach;
                     float count = 12.0 - k;
                     float bend = 0.25 * sq(1.0 - x) + 0.11 * cos(phase) * x;
@@ -462,6 +473,7 @@ vec3 wing(vec3 back, vec2 q, bool top, float shine) {
                 float top = arc + 0.13 * exp(-sq(x * 2.1));
                 float lower = 0.24 * sqrt(max(0.0, 1.0 - x * x));
                 float edge = max(max(y - top, lower - y), abs(x) - 1.0);
+                if (edge >= aa * 1.4) return col;
                 float v = (y - lower) / max(top - lower, 0.01);
                 vec2 skin = vec2(asin(clamp(x, -1.0, 1.0)), y + 0.21 * x * x);
                 float freckles = noise(skin * 14.0 + phase);
@@ -497,22 +509,33 @@ vec3 wing(vec3 back, vec2 q, bool top, float shine) {
             p.y -= mix(-0.060, 0.088, portrait());
             vec2 forest = p + par * 0.021;
             float fog = fbm4(forest * 3.7 + vec2(t * 0.035, 1.8));
-            float shaft = forest.x - 0.36 * forest.y + 0.06 * sin(t * 0.26);
-            float beams = noise(vec2(shaft * 11.0, 2.7)) + 0.28 * noise(vec2(shaft * 45.0, 0.61));
-            float opening = exp(-2.8 * dot(forest - vec2(0.04, 0.35), forest - vec2(0.04, 0.35)));
-            vec3 col = uBg * 0.47 + uSecondary * (0.016 + 0.45 * opening * fog * beams);
-            col += uSecondary * motes(forest, 4.6, 0.044, 0.146, 0.27) * 0.21;
-            col += uAccent * motes(forest, 8.5, 0.102, 0.029, 12.4) * 0.48;
             vec2 q = p + par * 0.067;
-            col = cap(col, q, vec2(-0.094, 0.289), 0.256, -0.11, 0.7);
-            col = cap(col, q, vec2(0.206, 0.065), 0.168, 0.31, 2.4);
-            col = cap(col, q, vec2(-0.308, -0.088), 0.115, -0.29, 5.2);
-            col = cap(col, q, vec2(0.018, -0.142), 0.085, 0.35, 0.44);
-            float moss = fbm4(q * vec2(10.0, 16.0));
-            float ground = q.y + 0.258 + 0.37 * sq(q.x) - 0.095 * (moss - 0.5);
-            float gold = 0.5 + 0.5 * cos(21.0 * q.x + moss * 2.0);
-            vec3 bank = mix(uSecondary, uPrimary, gold * 0.67) * sq(moss) * exp(-abs(ground) * 10.0);
-            col = mix(col, uBg * 0.5 + bank, inside(ground, 0.019));
+            float bankLine = q.y + 0.258 + 0.37 * sq(q.x);
+            // Use the bank's edge as an occluder. Above the moss envelope
+            // there is no terrain. Below it the four mushrooms are hidden.
+            float cover = 0.0;
+            vec3 bank = uBg * 0.5;
+            if (bankLine < 0.067) {
+                float moss = fbm4(q * vec2(10.0, 16.0));
+                float ground = bankLine - 0.095 * (moss - 0.5);
+                float gold = 0.5 + 0.5 * cos(21.0 * q.x + moss * 2.0);
+                bank += mix(uSecondary, uPrimary, gold * 0.67) * sq(moss) * exp(-abs(ground) * 10.0);
+                cover = inside(ground, 0.019);
+            }
+            vec3 col = bank;
+            if (cover < 1.0) {
+                float shaft = forest.x - 0.36 * forest.y + 0.06 * sin(t * 0.26);
+                float beams = noise(vec2(shaft * 11.0, 2.7)) + 0.28 * noise(vec2(shaft * 45.0, 0.61));
+                float opening = exp(-2.8 * dot(forest - vec2(0.04, 0.35), forest - vec2(0.04, 0.35)));
+                col = uBg * 0.47 + uSecondary * (0.016 + 0.45 * opening * fog * beams);
+                col += uSecondary * motes(forest, 4.6, 0.044, 0.146, 0.27) * 0.21;
+                col += uAccent * motes(forest, 8.5, 0.102, 0.029, 12.4) * 0.48;
+                col = cap(col, q, vec2(-0.094, 0.289), 0.256, -0.11, 0.7);
+                col = cap(col, q, vec2(0.206, 0.065), 0.168, 0.31, 2.4);
+                col = cap(col, q, vec2(-0.308, -0.088), 0.115, -0.29, 5.2);
+                col = cap(col, q, vec2(0.018, -0.142), 0.085, 0.35, 0.44);
+                col = mix(col, bank, cover);
+            }
             vec2 front = p + par * 0.104;
     float leaves = fern(front - vec2(-0.38, -0.39), 0.65, 0.48, 2.7);
     leaves = max(leaves, fern(vec2(-front.x, front.y) - vec2(-0.41, -0.48), -0.16, 0.53, 1.6));
