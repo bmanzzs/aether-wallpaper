@@ -314,7 +314,7 @@ fun PreviewEditorScreen(
             }
         }
 
-        // Collapsible Bottom 2028 Optical Studio Deck
+        // Collapsible Bottom Optical Studio Deck
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

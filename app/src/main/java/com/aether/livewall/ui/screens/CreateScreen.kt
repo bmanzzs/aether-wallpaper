@@ -64,7 +64,7 @@ fun CreateScreen(
                 )
             )
     ) {
-        // Adaptive 2028 ambient chromatic mesh halo reacting to the active wallpaper palette
+        // Adaptive ambient chromatic mesh halo reacting to the active wallpaper palette
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -287,6 +287,7 @@ fun CreateScreen(
                     val pal = PalettePreset.byId(preset.paletteId)
                     val tierTag = when {
                         preset.shaderKind == ShaderKind.AETHER_SANCTUARY -> "Flagship"
+                        preset.shaderKind.tierLabel == "CABINET OF WONDERS" -> "Wonder"
                         preset.shaderKind.tierLabel == "VOYAGE EDITION" -> "Voyage"
                         preset.shaderKind.tierLabel == "KINETIC ATELIER" -> "Atelier"
                         preset.shaderKind.isComplexShowcase -> "Signature"

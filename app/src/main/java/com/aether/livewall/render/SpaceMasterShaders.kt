@@ -24,6 +24,10 @@ object SpaceMasterShaders {
             return mat2(c, -s, s, c);
         }
 
+        float gauss(float x) {
+            return exp(-x * x);
+        }
+
         float hash11(float p) {
             p = fract(p * 0.1031);
             p *= p + 33.33;
@@ -119,8 +123,8 @@ object SpaceMasterShaders {
         // Far receding cosmic dust wall arching high on the right side of the ionized cavity.
         float farCliffField(vec2 q, float t) {
             vec2 flow = vec2(t * 0.014, -t * 0.018);
-            float diagShelf = -0.06 + 0.44 * q.x + 0.16 * exp(-pow((q.x - 0.30) * 4.5, 2.0));
-            float crag = 0.22 * exp(-pow((q.x - 0.08) * 6.8, 2.0));
+            float diagShelf = -0.06 + 0.44 * q.x + 0.16 * gauss((q.x - 0.30) * 4.5);
+            float crag = 0.22 * gauss((q.x - 0.08) * 6.8);
             // Noise raises the shelf by at most 0.21. Above this bound even
             // the far mist is below its existing cutoff, so skip all octaves.
             if (diagShelf + crag - q.y < -0.54) return -1.0;
@@ -135,12 +139,12 @@ object SpaceMasterShaders {
         float heroCliffField(vec2 q, float t) {
             vec2 flow = vec2(-t * 0.012, -t * 0.018);
             // Sweeping diagonal lower-left cliff bank climbing toward a dramatic leaning spire
-            float baseBank = -0.16 - 0.26 * q.x + 0.14 * exp(-pow((q.x - 0.38) * 3.6, 2.0));
+            float baseBank = -0.16 - 0.26 * q.x + 0.14 * gauss((q.x - 0.38) * 3.6);
             // Leaning towering eroded nebula pillar reaching boldly toward the upper star cluster
             float leanX = q.x + 0.20 - 0.13 * clamp(q.y + 0.15, -0.4, 0.8);
-            float pillar = 0.64 * exp(-pow(leanX * 5.2, 2.0)) * smoothstep(-0.35, 0.15, q.y + 0.45);
+            float pillar = 0.64 * gauss(leanX * 5.2) * smoothstep(-0.35, 0.15, q.y + 0.45);
             // Secondary overhanging crag on mid-right for rich canyon depth
-            float rightCrag = 0.34 * exp(-pow((q.x - 0.35 + 0.06 * q.y) * 4.6, 2.0));
+            float rightCrag = 0.34 * gauss((q.x - 0.35 + 0.06 * q.y) * 4.6);
 
             // Include the noise envelope and evaporation band around both the
             // main bank and the two detached globules before rejecting empty sky.
@@ -797,7 +801,7 @@ object SpaceMasterShaders {
 
                     // Sunlit day side: deep orbital sapphire ocean + rich terrain + grazing sun specular glint
                     float dayLit = smoothstep(-0.04, 0.22, ndotl);
-                    float twilight = exp(-pow((ndotl + 0.01) * 12.5, 2.0));
+                    float twilight = gauss((ndotl + 0.01) * 12.5);
                     vec3 oceanCol = mix(uBg * 0.45, uPrimary * 0.72, 0.36 + 0.48 * detail);
                     vec3 landCol = mix(uPrimary * 0.20 + uSecondary * 0.16, uAccent * 0.44 + uPrimary * 0.18, smoothstep(0.54, 0.84, elev));
                     vec3 surfDay = mix(oceanCol, landCol, isLand) * (0.04 + 1.38 * max(ndotl, 0.0));
@@ -872,7 +876,7 @@ object SpaceMasterShaders {
                     vec3 surf = mix(planetSurf, cloudDay, cloud * (0.28 + 0.68 * max(dayLit, twilight * 0.55)));
 
                     // Crisp Rayleigh Fresnel atmospheric scattering across the curved limb
-                    float fres = pow(1.0 - ndotv, 3.3);
+                    float fres = pow(max(1.0 - ndotv, 0.0), 3.3);
                     float sunSide = smoothstep(-0.35, 0.55, ndotl);
                     vec3 limbTint = mix(uPrimary * 0.55, mix(uPrimary, uAccent, 0.40 * twilight), sunSide);
                     surf += limbTint * fres * (0.30 + 1.40 * sunSide);

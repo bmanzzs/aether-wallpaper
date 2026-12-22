@@ -686,15 +686,15 @@ object AtelierShaders {
             // Touches land on the bead plane and drop a ring wave into the field.
             for (int i = 0; i < 4; i++) {
                 gTouch[i] = vec4(0.0);
-                if (i >= uRippleCount) continue;
                 vec4 r = uRipples[i];
-                if (r.w <= 0.001 || r.z < 0.0 || r.z > 2.2) continue;
-                vec2 tuv = (r.xy - uOffset) / max(uZoom, 0.35) + vec2(0.0, lift);
-                vec3 trd = normalize(fwd * focal + right * tuv.x + up * tuv.y);
-                vec3 hp = ro + trd * (-ro.y / min(trd.y, -0.02));
-                float wave = r.w * exp(-r.z * 1.3);
-                gTouch[i] = vec4(hp.x, hp.z - zc, r.z, wave);
-                maxLift += AMP * 0.9 * wave;
+                if (i < uRippleCount && r.w > 0.001 && r.z >= 0.0 && r.z <= 2.2) {
+                    vec2 tuv = (r.xy - uOffset) / max(uZoom, 0.35) + vec2(0.0, lift);
+                    vec3 trd = normalize(fwd * focal + right * tuv.x + up * tuv.y);
+                    vec3 hp = ro + trd * (-ro.y / min(trd.y, -0.02));
+                    float wave = r.w * exp(-r.z * 1.3);
+                    gTouch[i] = vec4(hp.x, hp.z - zc, r.z, wave);
+                    maxLift += AMP * 0.9 * wave;
+                }
             }
 
             vec3 L = normalize(vec3(-0.25, 0.92, 0.30));
@@ -726,10 +726,8 @@ object AtelierShaders {
                 float j = float(jj);
                 float zj = j * SPACING;
                 float tz = (zj - ro.z) / rd.z;
-                if (tz <= 0.0) continue;
                 vec3 X = ro + rd * tz;
                 float i = floor(X.x / SPACING + (NX - 1.0) * 0.5 + 0.5);
-                if (i < 0.0 || i > NX - 1.0) continue;
                 float bx = (i - (NX - 1.0) * 0.5) * SPACING;
                 float fpw = tz * pixAng;
                 float dw = abs(X.x - bx);
@@ -737,44 +735,48 @@ object AtelierShaders {
                 // Project the sphere plus its anti-aliasing footprint onto this
                 // row's Z plane, before evaluating any wave or touch harmonics.
                 float span = (BEAD_R + fpw + 0.001) / max(rd.z - pixAng, 1e-4);
-                if (X.y < -maxLift - span) break;
-                if (X.y > maxLift + span && !nearWire) continue;
-                float hb = choir(vec2(bx, zj - zc), t);
-                vec3 c = vec3(bx, hb, zj);
-                float haze = smoothstep(2.8, 5.8, tz) * 0.85;
+                // Plain branches only: some GLSL compilers lose the pixel after a continue in here.
+                bool inside = tz > 0.0 && i >= 0.0 && i <= NX - 1.0;
+                if (inside && X.y < -maxLift - span) break;
+                if (inside && (X.y <= maxLift + span || nearWire)) {
+                    float hb = choir(vec2(bx, zj - zc), t);
+                    vec3 c = vec3(bx, hb, zj);
+                    float haze = smoothstep(2.8, 5.8, tz) * 0.85;
 
-                // Hairline suspension wire, fading into the dark above.
-                float above = X.y - hb;
-                if (nearWire && above > BEAD_R * 0.6) {
-                    float wa = clamp(0.0014 / fpw, 0.0, 0.18) * (1.0 - smoothstep(0.0, fpw, dw - 0.0007));
-                    wa *= exp(-above * 3.5) * (1.0 - haze);
-                    acc += (1.0 - alpha) * wa * wireCol;
-                    alpha += (1.0 - alpha) * wa;
-                }
-
-                if (abs(above) > span) continue;
-                vec3 oc = c - ro;
-                float b = dot(oc, rd);
-                float d2 = max(dot(oc, oc) - b * b, 0.0);
-                float dd = sqrt(d2);
-                float fp = b * pixAng * 0.9;
-                if (dd < BEAD_R + fp) {
-                    float a = 1.0 - smoothstep(BEAD_R - fp, BEAD_R + fp, dd);
-                    vec3 n;
-                    if (dd < BEAD_R) {
-                        float th = b - sqrt(BEAD_R * BEAD_R - d2);
-                        n = (ro + rd * th - c) / BEAD_R;
-                    } else {
-                        n = normalize(ro + rd * b - c);
+                    // Hairline suspension wire, fading into the dark above.
+                    float above = X.y - hb;
+                    if (nearWire && above > BEAD_R * 0.6) {
+                        float wa = clamp(0.0014 / fpw, 0.0, 0.18) * (1.0 - smoothstep(0.0, fpw, dw - 0.0007));
+                        wa *= exp(-above * 3.5) * (1.0 - haze);
+                        acc += (1.0 - alpha) * wa * wireCol;
+                        alpha += (1.0 - alpha) * wa;
                     }
-                    float glint = smoothstep(1.5, 5.0, BEAD_R / max(fp, 1e-5));
-                    // Gallery spot: the centre of the choir is lit, its edges sink into shadow.
-                    vec2 sc2 = (c.xz - vec2(0.0, zc - 0.15)) * vec2(0.85, 0.55);
-                    float spot = mix(0.30, 1.0, exp(-dot(sc2, sc2) * 1.6));
-                    vec3 sc = mix(shadeBrass(n, rd, L, glint) * spot, uBg * 0.35, haze);
-                    acc += (1.0 - alpha) * a * sc;
-                    alpha += (1.0 - alpha) * a;
-                    if (alpha > 0.985) break;
+
+                    if (abs(above) <= span) {
+                        vec3 oc = c - ro;
+                        float b = dot(oc, rd);
+                        float d2 = max(dot(oc, oc) - b * b, 0.0);
+                        float dd = sqrt(d2);
+                        float fp = b * pixAng * 0.9;
+                        if (dd < BEAD_R + fp) {
+                            float a = 1.0 - smoothstep(BEAD_R - fp, BEAD_R + fp, dd);
+                            vec3 n;
+                            if (dd < BEAD_R) {
+                                float th = b - sqrt(BEAD_R * BEAD_R - d2);
+                                n = (ro + rd * th - c) / BEAD_R;
+                            } else {
+                                n = normalize(ro + rd * b - c);
+                            }
+                            float glint = smoothstep(1.5, 5.0, BEAD_R / max(fp, 1e-5));
+                            // Gallery spot: the centre of the choir is lit, its edges sink into shadow.
+                            vec2 sc2 = (c.xz - vec2(0.0, zc - 0.15)) * vec2(0.85, 0.55);
+                            float spot = mix(0.30, 1.0, exp(-dot(sc2, sc2) * 1.6));
+                            vec3 sc = mix(shadeBrass(n, rd, L, glint) * spot, uBg * 0.35, haze);
+                            acc += (1.0 - alpha) * a * sc;
+                            alpha += (1.0 - alpha) * a;
+                            if (alpha > 0.985) break;
+                        }
+                    }
                 }
             }
             col = acc + (1.0 - alpha) * col;

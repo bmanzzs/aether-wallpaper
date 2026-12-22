@@ -91,6 +91,7 @@ private val CaptionColor = Color(0xFFCED6E8)
 
 private enum class VaultFilter(val label: String) {
     ALL("All"),
+    WONDERS("Wonders"),
     VOYAGE("Voyage"),
     SPACE("Space"),
     NATURE("Nature"),
@@ -104,6 +105,13 @@ private fun matchesVaultFilter(item: WallpaperConfig, filter: VaultFilter): Bool
     if (filter == VaultFilter.CUSTOM) return !item.builtIn
     if (!item.builtIn || item.kind != WallpaperKind.SHADER) return false
     return when (filter) {
+        VaultFilter.WONDERS -> item.shaderKind in setOf(
+            ShaderKind.BOTTLED_TIDE,
+            ShaderKind.CAPTIVE_STORM,
+            ShaderKind.MIDNIGHT_TOURBILLON,
+            ShaderKind.BISMUTH_BLOOM,
+            ShaderKind.LODESTONE_SPIRE
+        )
         VaultFilter.VOYAGE -> item.shaderKind in setOf(
             ShaderKind.SLIPSTREAM_WARP,
             ShaderKind.KUIPER_DRIFT,
@@ -223,7 +231,7 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // 2028 Spatial Floating Header
+            // Spatial Floating Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -323,6 +331,7 @@ fun GalleryScreen(
                             item.kind == WallpaperKind.VIDEO -> AetherColors.Cyan
                             item.kind != WallpaperKind.SHADER -> AetherColors.Violet
                             item.shaderKind.tierLabel == "VOYAGE EDITION" -> accent.primary
+                            item.shaderKind.tierLabel == "CABINET OF WONDERS" -> AetherColors.Violet
                             item.shaderKind.isComplexShowcase -> AetherColors.Champagne
                             else -> AetherColors.Violet
                         }
@@ -568,7 +577,7 @@ fun GalleryScreen(
             }
         }
 
-        // 2028 Spatial Vault: Full Filterable All-Wallpapers Overlay
+        // Spatial Vault: Full Filterable All-Wallpapers Overlay
         AnimatedVisibility(
             visible = showGrid,
             enter = fadeIn(AetherMotion.spatialGlide()) +
@@ -782,11 +791,13 @@ private fun WallpaperGridCard(
         } else if (item.kind == WallpaperKind.SHADER && item.shaderKind.isComplexShowcase) {
             val pillLabel = when {
                 item.shaderKind == ShaderKind.AETHER_SANCTUARY -> "Flagship"
+                item.shaderKind.tierLabel == "CABINET OF WONDERS" -> "Wonder"
                 item.shaderKind.tierLabel == "VOYAGE EDITION" -> "Voyage"
                 item.shaderKind.tierLabel == "KINETIC ATELIER" -> "Atelier"
                 else -> "Signature"
             }
             val pillTint = when (pillLabel) {
+                "Wonder" -> AetherColors.Violet
                 "Voyage" -> AetherColors.Cyan
                 "Atelier" -> Color(0xFFFFD59E)
                 else -> AetherColors.Champagne

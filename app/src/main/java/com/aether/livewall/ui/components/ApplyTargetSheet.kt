@@ -48,7 +48,7 @@ import com.aether.livewall.ui.theme.AetherMotion
 import com.aether.livewall.ui.theme.LocalAetherAccent
 
 /**
- * Spatial 2028 optical glass target picker shown whenever applying any wallpaper
+ * Spatial optical glass target picker shown whenever applying any wallpaper
  * (built-in, remix, video, or photo) with fluid spring slide-up and tactile option cards.
  */
 @Composable

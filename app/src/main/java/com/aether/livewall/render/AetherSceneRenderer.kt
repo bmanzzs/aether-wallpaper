@@ -169,7 +169,7 @@ class AetherSceneRenderer {
         Matrix.setIdentityM(texMatrix, 0)
     }
 
-    // One 256 KiB volume per EGL context, shared by all Voyage scenes. The single-sampler
+    // One 256 KiB volume per EGL context, shared by the Voyage and Cabinet scenes. The single-sampler
     // programs use the default unit 0. Its 3D binding is independent of the 2D blit and video.
     private fun ensureVoyageTexture(): Boolean {
         if (voyageTexture != 0) return true
@@ -224,6 +224,11 @@ class AetherSceneRenderer {
                 ShaderKind.SLIPSTREAM_WARP -> SpaceVoyageShaders.SLIPSTREAM_WARP_FRAG
                 ShaderKind.KUIPER_DRIFT -> SpaceVoyageShaders.KUIPER_DRIFT_FRAG
                 ShaderKind.VEIL_TRANSIT -> SpaceVoyageShaders.VEIL_TRANSIT_FRAG
+                ShaderKind.BOTTLED_TIDE -> CabinetShaders.BOTTLED_TIDE_FRAG
+                ShaderKind.CAPTIVE_STORM -> CabinetShaders.CAPTIVE_STORM_FRAG
+                ShaderKind.MIDNIGHT_TOURBILLON -> CabinetShaders.MIDNIGHT_TOURBILLON_FRAG
+                ShaderKind.BISMUTH_BLOOM -> CabinetShaders.BISMUTH_BLOOM_FRAG
+                ShaderKind.LODESTONE_SPIRE -> CabinetShaders.LODESTONE_SPIRE_FRAG
             }
             val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
             if (id != 0) {

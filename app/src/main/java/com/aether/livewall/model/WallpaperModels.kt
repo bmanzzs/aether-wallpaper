@@ -206,6 +206,51 @@ enum class ShaderKind(
         isComplexShowcase = true,
         tierLabel = "VOYAGE EDITION",
         defaultPaletteId = "veil"
+    ),
+    BOTTLED_TIDE(
+        id = "bottled_tide",
+        defaultTitle = "Bottled Tide",
+        shortLabel = "Tide",
+        subtitle = "A working sea in glass, a tall ship & a circling whale",
+        isComplexShowcase = true,
+        tierLabel = "CABINET OF WONDERS",
+        defaultPaletteId = "mariner"
+    ),
+    CAPTIVE_STORM(
+        id = "captive_storm",
+        defaultTitle = "Captive Storm",
+        shortLabel = "Storm",
+        subtitle = "Plasma globe lightning that reaches for your fingertip",
+        isComplexShowcase = true,
+        tierLabel = "CABINET OF WONDERS",
+        defaultPaletteId = "plasma"
+    ),
+    MIDNIGHT_TOURBILLON(
+        id = "midnight_tourbillon",
+        defaultTitle = "Midnight Tourbillon",
+        shortLabel = "Tourbillon",
+        subtitle = "Meshing gold gears, a breathing hairspring & a one-minute cage",
+        isComplexShowcase = true,
+        tierLabel = "CABINET OF WONDERS",
+        defaultPaletteId = "calibre"
+    ),
+    BISMUTH_BLOOM(
+        id = "bismuth_bloom",
+        defaultTitle = "Bismuth Bloom",
+        shortLabel = "Bismuth",
+        subtitle = "Levitating crystal staircases in molten rainbow oxides",
+        isComplexShowcase = true,
+        tierLabel = "CABINET OF WONDERS",
+        defaultPaletteId = "bismuth"
+    ),
+    LODESTONE_SPIRE(
+        id = "lodestone_spire",
+        defaultTitle = "Lodestone Spire",
+        shortLabel = "Spire",
+        subtitle = "Ferrofluid spikes climbing a black mirror tower",
+        isComplexShowcase = true,
+        tierLabel = "CABINET OF WONDERS",
+        defaultPaletteId = "lodestone"
     );
 
     companion object {
@@ -464,6 +509,46 @@ data class PalettePreset(
                 primaryHex = 0xFFFF6B9DL,
                 secondaryHex = 0xFF36E5C8L,
                 accentHex = 0xFFFFE8A8L
+            ),
+            PalettePreset(
+                id = "mariner",
+                name = "Mariner",
+                backgroundHex = 0xFF020709L,
+                primaryHex = 0xFF2FD6C8L,
+                secondaryHex = 0xFF14477EL,
+                accentHex = 0xFFFFC27AL
+            ),
+            PalettePreset(
+                id = "plasma",
+                name = "Plasma",
+                backgroundHex = 0xFF05020CL,
+                primaryHex = 0xFFFF6FB5L,
+                secondaryHex = 0xFF6B4BFFL,
+                accentHex = 0xFFFFE6F4L
+            ),
+            PalettePreset(
+                id = "calibre",
+                name = "Calibre",
+                backgroundHex = 0xFF03060FL,
+                primaryHex = 0xFFE8A866L,
+                secondaryHex = 0xFF2B55C4L,
+                accentHex = 0xFFFFE9CCL
+            ),
+            PalettePreset(
+                id = "bismuth",
+                name = "Bismuth",
+                backgroundHex = 0xFF08050EL,
+                primaryHex = 0xFFFF5FA8L,
+                secondaryHex = 0xFF19C3C9L,
+                accentHex = 0xFFFFD36AL
+            ),
+            PalettePreset(
+                id = "lodestone",
+                name = "Lodestone",
+                backgroundHex = 0xFF04060AL,
+                primaryHex = 0xFF33D2FFL,
+                secondaryHex = 0xFFFF4F7DL,
+                accentHex = 0xFFF3F8FFL
             )
         )
 
@@ -547,6 +632,11 @@ object BuiltInWallpapers {
     const val SLIPSTREAM_ID = "builtin_slipstream_warp"
     const val KUIPER_ID = "builtin_kuiper_drift"
     const val VEIL_ID = "builtin_veil_transit"
+    const val BOTTLED_TIDE_ID = "builtin_bottled_tide"
+    const val CAPTIVE_STORM_ID = "builtin_captive_storm"
+    const val MIDNIGHT_TOURBILLON_ID = "builtin_midnight_tourbillon"
+    const val BISMUTH_BLOOM_ID = "builtin_bismuth_bloom"
+    const val LODESTONE_SPIRE_ID = "builtin_lodestone_spire"
 
     private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
         id = "builtin_${shader.id}",
@@ -818,6 +908,81 @@ object BuiltInWallpapers {
             dim = 0.04f,
             vignette = 0.22f,
             parallax = 0.88f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = BOTTLED_TIDE_ID,
+            title = "Bottled Tide",
+            subtitle = "A working sea in glass, a tall ship & a circling whale",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.BOTTLED_TIDE,
+            paletteId = "mariner",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = CAPTIVE_STORM_ID,
+            title = "Captive Storm",
+            subtitle = "Plasma globe lightning that reaches for your fingertip",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.CAPTIVE_STORM,
+            paletteId = "plasma",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = MIDNIGHT_TOURBILLON_ID,
+            title = "Midnight Tourbillon",
+            subtitle = "Meshing gold gears, a breathing hairspring & a one-minute cage",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.MIDNIGHT_TOURBILLON,
+            paletteId = "calibre",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = BISMUTH_BLOOM_ID,
+            title = "Bismuth Bloom",
+            subtitle = "Levitating crystal staircases in molten rainbow oxides",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.BISMUTH_BLOOM,
+            paletteId = "bismuth",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = LODESTONE_SPIRE_ID,
+            title = "Lodestone Spire",
+            subtitle = "Ferrofluid spikes climbing a black mirror tower",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.LODESTONE_SPIRE,
+            paletteId = "lodestone",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
             touchRipples = true
         )
     )

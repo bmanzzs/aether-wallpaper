@@ -98,7 +98,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 
 /**
- * Tactile 2028 spring press-compression modifier with subtle haptic feedback.
+ * Tactile spring press-compression modifier with subtle haptic feedback.
  */
 fun Modifier.tactilePress(
     enabled: Boolean = true,
@@ -327,7 +327,7 @@ fun WallpaperThumbImage(
 }
 
 /**
- * 2028 Spatial Optical Glass card with vertical refractive depth, top specular catch-light
+ * Spatial Optical Glass card with vertical refractive depth, top specular catch-light
  * rim, and subtle adaptive ambient edge glow harmonized to the selected wallpaper.
  */
 @Composable
@@ -451,7 +451,7 @@ fun GlowingPrimaryButton(
 }
 
 /**
- * Reusable 2028 liquid-sliding segmented glass pill control.
+ * Reusable liquid-sliding segmented glass pill control.
  */
 @Composable
 fun <T> SegmentedGlassBar(
@@ -571,7 +571,7 @@ fun <T> SegmentedGlassBar(
 }
 
 /**
- * 2028 Precision Glass Telemetry Slider with glowing filled rail, center detent marker,
+ * Precision Glass Telemetry Slider with glowing filled rail, center detent marker,
  * luminous expanding orb thumb, and tabular numeric readout.
  */
 @Composable
@@ -735,7 +735,7 @@ enum class MainTab(val label: String, val icon: AetherIconKind) {
 }
 
 /**
- * 2028 Spatial Floating Glass Dock with adaptive-accent liquid spring indicator,
+ * Spatial Floating Glass Dock with adaptive-accent liquid spring indicator,
  * specular crystal catch-light, icon lift physics, and setup indicator.
  */
 @Composable

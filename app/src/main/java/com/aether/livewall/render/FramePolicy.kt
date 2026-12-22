@@ -54,7 +54,8 @@ internal object FramePolicy {
         ShaderKind.VEIL_TRANSIT -> 540_000
         ShaderKind.KUIPER_DRIFT, ShaderKind.SOVEREIGN_RIFT -> 690_000
         ShaderKind.CARINA_CLIFFS, ShaderKind.KEPLER_DAWN, ShaderKind.AETHER_SANCTUARY,
-        ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR, ShaderKind.MIRROR_PINES -> 1_000_000
+        ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR, ShaderKind.MIRROR_PINES,
+        ShaderKind.BISMUTH_BLOOM, ShaderKind.LODESTONE_SPIRE -> 1_000_000
         else -> 1_620_000
     }
 

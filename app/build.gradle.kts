@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release keystore stays outside git: %USERPROFILE%\.aether-signing\signing.properties
+// The release keystore stays outside git: ~/.aether-signing/signing.properties, or $AETHER_SIGNING.
 val signingProps: Properties? = run {
     val dir = System.getenv("AETHER_SIGNING") ?: (System.getProperty("user.home") + "/.aether-signing")
     val f = file("$dir/signing.properties")
@@ -20,8 +20,8 @@ android {
         applicationId = "com.aether.livewall"
         minSdk = 28
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.1.1"
+        versionCode = 13
+        versionName = "1.2.0"
     }
 
     signingConfigs {
