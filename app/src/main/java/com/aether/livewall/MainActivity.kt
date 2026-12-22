@@ -151,7 +151,6 @@ private fun AetherApp(
     var isLockLiveActive by remember { mutableStateOf(SystemSettingsHelper.isAetherLockActive(context)) }
     var thermalLimit by remember { mutableStateOf(120) }
     var isPowerSave by remember { mutableStateOf(SystemSettingsHelper.isPowerSaveModeOn(context)) }
-    var needsLocalNet by remember { mutableStateOf(!Updater.hasLocalNetPermission(context)) }
     var needsNotifPerm by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT >= 33 &&
@@ -187,7 +186,6 @@ private fun AetherApp(
         isLiveActive = SystemSettingsHelper.isAetherActiveWallpaper(context)
         isLockLiveActive = SystemSettingsHelper.isAetherLockActive(context)
         isPowerSave = SystemSettingsHelper.isPowerSaveModeOn(context)
-        needsLocalNet = !Updater.hasLocalNetPermission(context)
         needsNotifPerm = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     }
@@ -377,7 +375,6 @@ private fun AetherApp(
                         hasSeparateLock = prefs.lockWallpaperId != null && prefs.lockWallpaperId != prefs.activeWallpaperId,
                         isPowerSaveMode = isPowerSave,
                         updateNote = Updater.note.value,
-                        needsLocalNetPermission = needsLocalNet,
                         needsNotificationPermission = needsNotifPerm,
                         preferences = prefs,
                         onChangeHomeWallpaper = {
@@ -391,12 +388,6 @@ private fun AetherApp(
                         onOpenWallpaperPreview = { SystemSettingsHelper.openLiveWallpaperPreview(context) },
                         onOpenAppInfo = { SystemSettingsHelper.openAppInfo(context) },
                         onCheckForUpdates = { Updater.checkNow(context) },
-                        onRequestLocalNet = {
-                            onRequestPermission(Updater.LOCAL_NET_PERMISSION) {
-                                refreshSystemStatus()
-                                Updater.checkNow(context)
-                            }
-                        },
                         onRequestNotifications = {
                             if (Build.VERSION.SDK_INT >= 33) {
                                 onRequestPermission(Manifest.permission.POST_NOTIFICATIONS) {
@@ -415,7 +406,7 @@ private fun AetherApp(
                 }
             }
 
-            // Floating 2028 Spatial Glass Dock with silky vertical spring glide
+            // Floating Spatial Glass Dock with silky vertical spring glide
             AnimatedVisibility(
                 visible = editorSession == null && !(activeTab == MainTab.GALLERY && showAllGrid),
                 enter = fadeIn(AetherMotion.spatialGlide()) +
@@ -431,10 +422,10 @@ private fun AetherApp(
                 )
             }
 
-            // server auto-update banner pinned gracefully above every screen
+            // Update banner pinned above every screen
             UpdateBanner(modifier = Modifier.align(Alignment.TopCenter))
 
-            // Full-screen Live Preview & 2028 Studio Editor overlay with spatial depth emergence
+            // Full-screen Live Preview & Studio Editor overlay with spatial depth emergence
             AnimatedVisibility(
                 visible = editorSession != null,
                 enter = fadeIn(AetherMotion.spatialGlide()) +

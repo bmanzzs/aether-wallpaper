@@ -72,7 +72,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         val mb = formatBytes(state.offer.size)
                         BannerHeader(
                             title = "Update available · ${state.offer.version}",
-                            subtitle = "$mb from your server. Verified before installing.",
+                            subtitle = "$mb from GitHub. Verified before installing.",
                             accent = accent.primary
                         )
                         Row(

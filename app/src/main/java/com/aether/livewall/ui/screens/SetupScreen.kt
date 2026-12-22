@@ -59,7 +59,6 @@ fun SetupScreen(
     hasSeparateLock: Boolean,
     isPowerSaveMode: Boolean,
     updateNote: String,
-    needsLocalNetPermission: Boolean,
     needsNotificationPermission: Boolean,
     preferences: AppPreferences,
     onChangeHomeWallpaper: () -> Unit,
@@ -67,7 +66,6 @@ fun SetupScreen(
     onOpenWallpaperPreview: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onCheckForUpdates: () -> Unit,
-    onRequestLocalNet: () -> Unit,
     onRequestNotifications: () -> Unit,
     onOpenWallpaperChooser: () -> Unit,
     onOpenDisplaySettings: () -> Unit,
@@ -118,7 +116,7 @@ fun SetupScreen(
                 .padding(top = 18.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 2028 Control Center Header + Readiness Progress Bar
+            // Control Center Header + Readiness Progress Bar
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -200,7 +198,7 @@ fun SetupScreen(
                 }
             }
 
-            // 2028 Dual-Screen Twin Device Stage
+            // Dual-Screen Twin Device Stage
             GlassCard(cornerRadius = 26.dp, elevated = true) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -277,7 +275,7 @@ fun SetupScreen(
                 onClick = onOpenAppInfo
             )
 
-            // Display & Motion Engine Card with Sliding Liquid Controls
+            // Display and motion engine card with sliding controls
             GlassCard(cornerRadius = 26.dp, elevated = true) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -384,7 +382,7 @@ fun SetupScreen(
                 ShortcutPill("Power Saver", onOpenBatterySaverSettings, Modifier.weight(1f))
             }
 
-            // server Auto-Updates Card
+            // App updates
             GlassCard(cornerRadius = 26.dp) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -411,7 +409,7 @@ fun SetupScreen(
                                 AetherIcon(AetherIconKind.DOWNLOAD, accent.primary, 16.dp)
                             }
                             Text(
-                                text = "Updates from your server",
+                                text = "App updates",
                                 color = AetherColors.TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
@@ -421,21 +419,13 @@ fun SetupScreen(
                     }
                     Text(
                         text = updateNote.ifEmpty {
-                            "Aether checks your server automatically in the background and when opened (local network or VPN), verifies every download, and notifies you when a new version is ready."
+                            "Aether checks GitHub for new releases in the background and when opened, verifies every download, and tells you when one is ready."
                         },
                         color = AetherColors.TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ShortcutPill("Check for updates", onCheckForUpdates, Modifier.weight(1f))
-                        if (needsLocalNetPermission) {
-                            ShortcutPill("Allow LAN", onRequestLocalNet, Modifier.weight(0.85f))
-                        }
-                    }
+                    ShortcutPill("Check for updates", onCheckForUpdates, Modifier.fillMaxWidth())
                     if (needsNotificationPermission) {
                         ShortcutPill(
                             "Allow update notifications",
@@ -447,7 +437,7 @@ fun SetupScreen(
             }
 
             Text(
-                text = "Aether ${BuildConfig.VERSION_NAME} · Private · server updates only · Zero ads",
+                text = "Aether ${BuildConfig.VERSION_NAME} · No ads · No tracking",
                 color = AetherColors.TextTertiary,
                 fontSize = 11.sp,
                 modifier = Modifier

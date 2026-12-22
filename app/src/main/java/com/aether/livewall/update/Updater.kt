@@ -19,36 +19,27 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 
 /**
- * Self-updater:
- * Checks the user's own server monitor (:8790) at GET /api/update/aether and downloads from
- * /api/update/aether.apk. Verifies exact byte size, SHA-256, package name, higher versionCode,
- * and matching release signing certificate before handing the APK to Android's PackageInstaller.
+ * Self-updater backed by this project's GitHub releases. Verifies exact byte size, SHA-256,
+ * package name, higher versionCode, and matching release signing certificate before handing the
+ * APK to Android's PackageInstaller.
  */
 object Updater {
-    const val APP = "aether"
-    const val PORT = 8790
-    const val LOCAL_NET_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
-
     private const val TAG = "AetherUpdater"
-    private const val CHECK_EVERY_MS = 60_000L
+    private const val REPO = "bmanzzs/aether-wallpaper"
+    private const val LATEST = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val CHECK_EVERY_MS = 3_600_000L
     private const val LATER_MS = 24 * 3_600_000L
-
-    private val HOSTS = listOf(
-        "http://192.0.2.10:$PORT",
-        "http://server.example.net:$PORT"
-    )
 
     data class Offer(
         val version: String,
         val file: String,
         val size: Long,
         val sha256: String,
-        val base: String
+        val url: String
     )
 
     sealed class State {
@@ -74,26 +65,6 @@ object Updater {
 
     fun busy(): Boolean = checking || downloading || installing
 
-    fun needsLocalNetPermission(): Boolean = Build.VERSION.SDK_INT >= 37
-
-    fun hasLocalNetPermission(ctx: Context): Boolean =
-        !needsLocalNetPermission() ||
-            ctx.checkSelfPermission(LOCAL_NET_PERMISSION) == PackageManager.PERMISSION_GRANTED
-
-    private fun isLocalBase(base: String): Boolean {
-        val host = runCatching { URI(base).host }.getOrNull() ?: return false
-        val parts = host.split('.').map { it.toIntOrNull() ?: return false }
-        if (parts.size != 4 || parts.any { it !in 0..255 }) return false
-        return parts[0] == 10 ||
-            (parts[0] == 172 && parts[1] in 16..31) ||
-            (parts[0] == 192 && parts[1] == 168)
-    }
-
-    private fun orderedBases(ctx: Context): List<String> {
-        val localAllowed = hasLocalNetPermission(ctx)
-        return HOSTS.sortedBy { if (isLocalBase(it) && !localAllowed) 1 else 0 }
-    }
-
     fun onStart(ctx: Context) {
         if (BuildConfig.DEBUG) return
         UpdateNotices.setUp(ctx)
@@ -117,19 +88,19 @@ object Updater {
             note.value = "Updates are disabled in debug builds."
             return
         }
-        note.value = "Checking server for updates..."
+        note.value = "Checking for updates..."
         check(ctx, manual = true)
     }
 
     fun installedVersion(ctx: Context): String =
         runCatching { mine(ctx).versionName.orEmpty() }.getOrDefault(BuildConfig.VERSION_NAME)
 
-    /** Synchronous check called by [UpdateCheckJob] every 15 minutes. */
+    /** Synchronous check called by [UpdateCheckJob] twice a day. */
     fun backgroundCheck(ctx: Context) {
         if (BuildConfig.DEBUG) return
         if (busy()) return
         val app = ctx.applicationContext
-        val result = fetchOffer(app)
+        val result = fetchOffer()
         val found = result.offer
         val have = installedVersion(app)
         if (found != null && newer(found.version, have) && !laterFor(app, found.version)) {
@@ -167,7 +138,7 @@ object Updater {
             download(app, existingOffer)
             return null
         }
-        val res = fetchOffer(app)
+        val res = fetchOffer()
         val found = res.offer
         val have = installedVersion(app)
         return when {
@@ -175,50 +146,36 @@ object Updater {
                 download(app, found)
                 null
             }
-            !res.answered -> "Couldn't reach your server (${res.lastError ?: "unreachable"})."
-            res.notOfferedYet -> "The server isn't serving Aether updates yet."
+            !res.answered -> "Couldn't check GitHub (${res.error ?: "unreachable"})."
+            found == null -> "No release is available yet."
             else -> "Aether is already up to date ($have)."
         }
     }
 
-    private data class FetchResult(
-        val offer: Offer?,
-        val answered: Boolean,
-        val notOfferedYet: Boolean,
-        val lastError: String?
-    )
+    private data class FetchResult(val offer: Offer?, val answered: Boolean, val error: String?)
 
-    private fun fetchOffer(app: Context): FetchResult {
-        var offer: Offer? = null
-        var answered = false
-        var notOfferedYet = false
-        var lastError: String? = null
-        for (base in orderedBases(app)) {
-            try {
-                val json = getJson("$base/api/update/$APP")
-                answered = true
-                if (!json.isNull("version")) {
-                    offer = Offer(
-                        version = json.getString("version"),
-                        file = json.getString("file"),
-                        size = json.getLong("size"),
-                        sha256 = json.getString("sha256").lowercase(),
-                        base = base
-                    )
-                }
-                break
-            } catch (e: HttpCode) {
-                if (e.code == 404) {
-                    answered = true
-                    notOfferedYet = true
-                    break
-                }
-                lastError = e.message
-            } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
-            }
-        }
-        return FetchResult(offer, answered, notOfferedYet, lastError)
+    private fun fetchOffer(): FetchResult = try {
+        FetchResult(parseRelease(getJson(LATEST)), answered = true, error = null)
+    } catch (e: HttpCode) {
+        // GitHub answers 404 until the first release is published.
+        FetchResult(null, answered = e.code == 404, error = e.message)
+    } catch (e: Exception) {
+        FetchResult(null, answered = false, error = e.message ?: e.javaClass.simpleName)
+    }
+
+    /** Reads GitHub's "latest release" answer. Null unless it carries an APK that can be verified. */
+    internal fun parseRelease(json: JSONObject): Offer? {
+        val tag = json.optString("tag_name")
+        val version = tag.removePrefix("v")
+        if (!Regex("""\d+(\.\d+)*""").matches(version)) return null
+        val name = "Aether-$version.apk"
+        val assets = json.optJSONArray("assets") ?: return null
+        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .firstOrNull { it.optString("name") == name } ?: return null
+        val size = apk.optLong("size")
+        val sha256 = apk.optString("digest").substringAfter("sha256:", "").lowercase()
+        if (size <= 0L || !Regex("[0-9a-f]{64}").matches(sha256)) return null
+        return Offer(version, name, size, sha256, "https://github.com/$REPO/releases/download/$tag/$name")
     }
 
     private fun check(ctx: Context, manual: Boolean) {
@@ -228,7 +185,7 @@ object Updater {
         val app = ctx.applicationContext
 
         Thread({
-            val res = fetchOffer(app)
+            val res = fetchOffer()
             checking = false
             val have = installedVersion(app)
             val found = res.offer
@@ -241,17 +198,17 @@ object Updater {
                         notifyReadyOnce(app, found)
                     }
                     if (manual) {
-                        note.value = "Aether ${found.version} is ready on your server. Tap Update above."
+                        note.value = "Aether ${found.version} is ready. Tap Update above."
                     }
                 }
                 !manual -> Unit
                 !res.answered -> {
-                    val detail = res.lastError ?: "unreachable"
-                    note.value = "Couldn't reach your server ($detail)."
+                    val detail = res.error ?: "unreachable"
+                    note.value = "Couldn't check GitHub ($detail)."
                 }
-                res.notOfferedYet -> note.value = "The server isn't serving Aether updates yet."
+                found == null -> note.value = "No release is available yet."
                 else -> {
-                    note.value = "Up to date ($have is the newest on your server)."
+                    note.value = "Up to date. $have is the latest release."
                     UpdateNotices.clear(app)
                 }
             }
@@ -342,13 +299,9 @@ object Updater {
     }
 
     private fun fetch(offer: Offer, to: File, progress: (Long) -> Unit) {
-        val conn = URL("${offer.base}/api/update/$APP.apk").openConnection() as HttpURLConnection
-        conn.connectTimeout = 5_000
-        conn.readTimeout = 30_000
-        conn.useCaches = false
-        conn.instanceFollowRedirects = false
+        val conn = open(offer.url)
         try {
-            if (conn.responseCode != 200) throw IOException("The server answered ${conn.responseCode}.")
+            if (conn.responseCode != 200) throw HttpCode(conn.responseCode)
             val digest = MessageDigest.getInstance("SHA-256")
             var got = 0L
             var lastPct = -1
@@ -502,8 +455,8 @@ object Updater {
     }
 
     /**
-     * Trap 1: mark a version as announced ONLY when notifications are enabled and notify() succeeded,
-     * so a check that ran before POST_NOTIFICATIONS was granted doesn't silence the version forever.
+     * Marks a version as announced only when notifications are enabled and notify() succeeded, so a
+     * check that ran before POST_NOTIFICATIONS was granted doesn't silence the version forever.
      */
     private fun notifyReadyOnce(ctx: Context, offer: Offer) {
         val p = prefs(ctx)
@@ -513,14 +466,20 @@ object Updater {
         }
     }
 
-    private class HttpCode(val code: Int) : IOException("server returned HTTP $code")
+    private class HttpCode(val code: Int) : IOException("GitHub answered $code")
+
+    // HTTPS only, redirects included: the platform refuses cleartext for this app.
+    private fun open(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 30_000
+            useCaches = false
+            setRequestProperty("User-Agent", "Aether/${BuildConfig.VERSION_NAME}")
+        }
 
     private fun getJson(url: String): JSONObject {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 2_500
-        conn.readTimeout = 5_000
-        conn.useCaches = false
-        conn.instanceFollowRedirects = false
+        val conn = open(url)
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
         try {
             if (conn.responseCode != 200) throw HttpCode(conn.responseCode)
             return JSONObject(conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) })

@@ -26,8 +26,8 @@ import com.aether.livewall.R
 import java.util.Locale
 
 /**
- * Background update notifications matching the family spec (update-notifications.md):
- * - JobScheduler checks every 15 minutes (persisted across reboots) using the same server feed.
+ * Background update notifications:
+ * - JobScheduler checks for a new release twice a day (persisted across reboots).
  * - Fixed notification ID transitions from Ready (Update / Later) -> Downloading / Checking /
  *   Installing -> Updated (Open), sharing [Updater.state] with the in-app banner.
  * - Never starts an Activity from the background; fallbacks live inside the same notification.
@@ -40,19 +40,17 @@ object UpdateNotices {
     const val EXTRA_VERSION = "version"
 
     private const val TAG = "AetherUpdater"
-    private const val CHECK_INTERVAL_MS = 15 * 60_000L
+    private const val CHECK_INTERVAL_MS = 12 * 3_600_000L
 
     fun setUp(ctx: Context) {
-        val nm = nm(ctx)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "A newer Aether is ready on your server, and how its update is going."
-                }
-            )
-        }
+        // Creating an existing channel only refreshes its name and description.
+        nm(ctx).createNotificationChannel(
+            NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "A newer Aether is ready, and how its update is going."
+            }
+        )
         val js = ctx.getSystemService(JobScheduler::class.java)
-        if (js.getPendingJob(JOB)?.isRequireBatteryNotLow != true) {
+        if (js.getPendingJob(JOB)?.intervalMillis != CHECK_INTERVAL_MS) {
             val result = js.schedule(
                 JobInfo.Builder(JOB, ComponentName(ctx, UpdateCheckJob::class.java))
                     .setPeriodic(CHECK_INTERVAL_MS)
@@ -258,13 +256,13 @@ class AetherApp : Application() {
         super.onCreate()
         runCatching { UpdateNotices.setUp(this) }
             .onFailure { Log.w("AetherUpdater", "UpdateNotices setup failed", it) }
-        // Trap 2: MY_PACKAGE_REPLACED may not fire on Android 17 after an update leaves the app stopped.
+        // MY_PACKAGE_REPLACED may not fire on Android 17 after an update leaves the app stopped.
         runCatching { Updater.replaced(this) }
             .onFailure { Log.w("AetherUpdater", "Replaced check failed", it) }
     }
 }
 
-/** Periodic JobScheduler check (every 15 minutes, persisted across reboots). */
+/** Periodic JobScheduler check, persisted across reboots. */
 class UpdateCheckJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Thread({
@@ -304,7 +302,7 @@ class UpdateService : Service() {
             ?: Notification.Builder(this, UpdateNotices.CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif_update)
                 .setContentTitle("Updating ${getString(R.string.app_name)}")
-                .setContentText("Asking the server…")
+                .setContentText("Checking the latest release…")
                 .setProgress(0, 0, true)
                 .setOngoing(true)
                 .build()
