@@ -117,7 +117,7 @@ class WallpaperRepository(context: Context) {
                 }
             }
         }.getOrDefault(emptyMap())
-        return BuiltInWallpapers.ALL.map { overrides[it.id]?.copy(builtIn = true) ?: it }
+        return BuiltInWallpapers.withSaved(overrides)
     }
 
     fun loadCustomWallpapers(): List<WallpaperConfig> {

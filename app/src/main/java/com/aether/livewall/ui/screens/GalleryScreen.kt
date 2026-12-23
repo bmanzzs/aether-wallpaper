@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +92,7 @@ private val CaptionColor = Color(0xFFCED6E8)
 
 private enum class VaultFilter(val label: String) {
     ALL("All"),
+    DEEP_FIELD("Deep Field"),
     WONDERS("Wonders"),
     VOYAGE("Voyage"),
     SPACE("Space"),
@@ -105,6 +107,13 @@ private fun matchesVaultFilter(item: WallpaperConfig, filter: VaultFilter): Bool
     if (filter == VaultFilter.CUSTOM) return !item.builtIn
     if (!item.builtIn || item.kind != WallpaperKind.SHADER) return false
     return when (filter) {
+        VaultFilter.DEEP_FIELD -> item.shaderKind in setOf(
+            ShaderKind.ROCHE_LIMIT,
+            ShaderKind.ROSEN_BRIDGE,
+            ShaderKind.JOVIAN_EYE,
+            ShaderKind.CORONAL_RAIN,
+            ShaderKind.VELA_BEACON
+        )
         VaultFilter.WONDERS -> item.shaderKind in setOf(
             ShaderKind.BOTTLED_TIDE,
             ShaderKind.CAPTIVE_STORM,
@@ -125,7 +134,12 @@ private fun matchesVaultFilter(item: WallpaperConfig, filter: VaultFilter): Bool
             ShaderKind.KEPLER_DAWN,
             ShaderKind.SLIPSTREAM_WARP,
             ShaderKind.KUIPER_DRIFT,
-            ShaderKind.VEIL_TRANSIT
+            ShaderKind.VEIL_TRANSIT,
+            ShaderKind.ROCHE_LIMIT,
+            ShaderKind.ROSEN_BRIDGE,
+            ShaderKind.JOVIAN_EYE,
+            ShaderKind.CORONAL_RAIN,
+            ShaderKind.VELA_BEACON
         )
         VaultFilter.NATURE -> item.shaderKind in setOf(
             ShaderKind.ASTRAL_MEDUSA,
@@ -330,6 +344,7 @@ fun GalleryScreen(
                         val badgeColor = when {
                             item.kind == WallpaperKind.VIDEO -> AetherColors.Cyan
                             item.kind != WallpaperKind.SHADER -> AetherColors.Violet
+                            item.shaderKind.tierLabel == "DEEP FIELD" -> accent.primary
                             item.shaderKind.tierLabel == "VOYAGE EDITION" -> accent.primary
                             item.shaderKind.tierLabel == "CABINET OF WONDERS" -> AetherColors.Violet
                             item.shaderKind.isComplexShowcase -> AetherColors.Champagne
@@ -707,8 +722,12 @@ fun GalleryScreen(
                         }
                     }
 
+                    // Without this the grid stays on the card it showed last, wherever the new list puts it.
+                    val gridState = rememberLazyGridState()
+                    LaunchedEffect(activeFilter) { gridState.scrollToItem(0) }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
+                        state = gridState,
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -791,6 +810,7 @@ private fun WallpaperGridCard(
         } else if (item.kind == WallpaperKind.SHADER && item.shaderKind.isComplexShowcase) {
             val pillLabel = when {
                 item.shaderKind == ShaderKind.AETHER_SANCTUARY -> "Flagship"
+                item.shaderKind.tierLabel == "DEEP FIELD" -> "Deep Field"
                 item.shaderKind.tierLabel == "CABINET OF WONDERS" -> "Wonder"
                 item.shaderKind.tierLabel == "VOYAGE EDITION" -> "Voyage"
                 item.shaderKind.tierLabel == "KINETIC ATELIER" -> "Atelier"
@@ -798,7 +818,7 @@ private fun WallpaperGridCard(
             }
             val pillTint = when (pillLabel) {
                 "Wonder" -> AetherColors.Violet
-                "Voyage" -> AetherColors.Cyan
+                "Deep Field", "Voyage" -> AetherColors.Cyan
                 "Atelier" -> Color(0xFFFFD59E)
                 else -> AetherColors.Champagne
             }

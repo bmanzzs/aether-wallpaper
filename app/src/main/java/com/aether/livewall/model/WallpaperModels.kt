@@ -148,7 +148,7 @@ enum class ShaderKind(
         id = "kepler_dawn",
         defaultTitle = "Kepler Dawn",
         shortLabel = "Kepler",
-        subtitle = "Curved exoplanet horizon, glowing night cities & orbital sunrise",
+        subtitle = "Earth from orbit: city lights, hurricanes, aurora & sunrise",
         isComplexShowcase = true,
         tierLabel = "SIGNATURE EDITION",
         defaultPaletteId = "kepler"
@@ -251,6 +251,51 @@ enum class ShaderKind(
         isComplexShowcase = true,
         tierLabel = "CABINET OF WONDERS",
         defaultPaletteId = "lodestone"
+    ),
+    ROCHE_LIMIT(
+        id = "roche_limit",
+        defaultTitle = "Roche Limit",
+        shortLabel = "Roche",
+        subtitle = "A black hole unravelling a star into a river of fire",
+        isComplexShowcase = true,
+        tierLabel = "DEEP FIELD",
+        defaultPaletteId = "roche"
+    ),
+    ROSEN_BRIDGE(
+        id = "rosen_bridge",
+        defaultTitle = "Rosen Bridge",
+        shortLabel = "Wormhole",
+        subtitle = "A wormhole with another galaxy burning inside",
+        isComplexShowcase = true,
+        tierLabel = "DEEP FIELD",
+        defaultPaletteId = "rosen"
+    ),
+    JOVIAN_EYE(
+        id = "jovian_eye",
+        defaultTitle = "Jovian Eye",
+        shortLabel = "Jovian",
+        subtitle = "The great storm of a gas giant, turning in low sunlight",
+        isComplexShowcase = true,
+        tierLabel = "DEEP FIELD",
+        defaultPaletteId = "jovian"
+    ),
+    CORONAL_RAIN(
+        id = "coronal_rain",
+        defaultTitle = "Coronal Rain",
+        shortLabel = "Corona",
+        subtitle = "Arches of plasma raining fire back onto a star",
+        isComplexShowcase = true,
+        tierLabel = "DEEP FIELD",
+        defaultPaletteId = "corona"
+    ),
+    VELA_BEACON(
+        id = "vela_beacon",
+        defaultTitle = "Vela Beacon",
+        shortLabel = "Pulsar",
+        subtitle = "A pulsar lighthouse sweeping the ashes of its star",
+        isComplexShowcase = true,
+        tierLabel = "DEEP FIELD",
+        defaultPaletteId = "vela"
     );
 
     companion object {
@@ -549,6 +594,46 @@ data class PalettePreset(
                 primaryHex = 0xFF33D2FFL,
                 secondaryHex = 0xFFFF4F7DL,
                 accentHex = 0xFFF3F8FFL
+            ),
+            PalettePreset(
+                id = "roche",
+                name = "Roche",
+                backgroundHex = 0xFF020207L,
+                primaryHex = 0xFF4FA8FFL,
+                secondaryHex = 0xFFFF7A3CL,
+                accentHex = 0xFFFFF0D8L
+            ),
+            PalettePreset(
+                id = "rosen",
+                name = "Rosen",
+                backgroundHex = 0xFF02030AL,
+                primaryHex = 0xFF6E9BFFL,
+                secondaryHex = 0xFFFF5A84L,
+                accentHex = 0xFFFFD09AL
+            ),
+            PalettePreset(
+                id = "jovian",
+                name = "Jovian",
+                backgroundHex = 0xFF030406L,
+                primaryHex = 0xFFE7AE80L,
+                secondaryHex = 0xFFB4432CL,
+                accentHex = 0xFFFFEACAL
+            ),
+            PalettePreset(
+                id = "corona",
+                name = "Corona",
+                backgroundHex = 0xFF060203L,
+                primaryHex = 0xFFFF8A26L,
+                secondaryHex = 0xFFC8300FL,
+                accentHex = 0xFFFFE6A6L
+            ),
+            PalettePreset(
+                id = "vela",
+                name = "Vela",
+                backgroundHex = 0xFF02030AL,
+                primaryHex = 0xFF48C2FFL,
+                secondaryHex = 0xFFFF6430L,
+                accentHex = 0xFFFFF1DCL
             )
         )
 
@@ -637,6 +722,11 @@ object BuiltInWallpapers {
     const val MIDNIGHT_TOURBILLON_ID = "builtin_midnight_tourbillon"
     const val BISMUTH_BLOOM_ID = "builtin_bismuth_bloom"
     const val LODESTONE_SPIRE_ID = "builtin_lodestone_spire"
+    const val ROCHE_LIMIT_ID = "builtin_roche_limit"
+    const val ROSEN_BRIDGE_ID = "builtin_rosen_bridge"
+    const val JOVIAN_EYE_ID = "builtin_jovian_eye"
+    const val CORONAL_RAIN_ID = "builtin_coronal_rain"
+    const val VELA_BEACON_ID = "builtin_vela_beacon"
 
     private fun naturePreset(shader: ShaderKind) = WallpaperConfig(
         id = "builtin_${shader.id}",
@@ -808,7 +898,7 @@ object BuiltInWallpapers {
         WallpaperConfig(
             id = KEPLER_ID,
             title = "Kepler Dawn",
-            subtitle = "Curved exoplanet horizon, glowing night cities & orbital sunrise",
+            subtitle = "Earth from orbit: city lights, hurricanes, aurora & sunrise",
             kind = WallpaperKind.SHADER,
             builtIn = true,
             shaderKind = ShaderKind.KEPLER_DAWN,
@@ -984,6 +1074,85 @@ object BuiltInWallpapers {
             vignette = 0.24f,
             parallax = 0.85f,
             touchRipples = true
+        ),
+        WallpaperConfig(
+            id = ROCHE_LIMIT_ID,
+            title = "Roche Limit",
+            subtitle = "A black hole unravelling a star into a river of fire",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.ROCHE_LIMIT,
+            paletteId = "roche",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = ROSEN_BRIDGE_ID,
+            title = "Rosen Bridge",
+            subtitle = "A wormhole with another galaxy burning inside",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.ROSEN_BRIDGE,
+            paletteId = "rosen",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = JOVIAN_EYE_ID,
+            title = "Jovian Eye",
+            subtitle = "The great storm of a gas giant, turning in low sunlight",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.JOVIAN_EYE,
+            paletteId = "jovian",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = CORONAL_RAIN_ID,
+            title = "Coronal Rain",
+            subtitle = "Arches of plasma raining fire back onto a star",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.CORONAL_RAIN,
+            paletteId = "corona",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
+        ),
+        WallpaperConfig(
+            id = VELA_BEACON_ID,
+            title = "Vela Beacon",
+            subtitle = "A pulsar lighthouse sweeping the ashes of its star",
+            kind = WallpaperKind.SHADER,
+            builtIn = true,
+            shaderKind = ShaderKind.VELA_BEACON,
+            paletteId = "vela",
+            speed = 1.0f,
+            intensity = 1.05f,
+            dim = 0.04f,
+            vignette = 0.24f,
+            parallax = 0.85f,
+            touchRipples = true
         )
     )
+
+    /** Every design with the user's saved changes. Captions cannot be edited, so they follow the installed version. */
+    fun withSaved(saved: Map<String, WallpaperConfig>): List<WallpaperConfig> =
+        ALL.map { saved[it.id]?.copy(builtIn = true, subtitle = it.subtitle) ?: it }
 }

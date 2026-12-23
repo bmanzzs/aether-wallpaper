@@ -76,7 +76,9 @@ class FramePolicyTest {
                 }
             }
         }
-        assertEquals(60, FramePolicy.fps(WallpaperKind.SHADER, veil, 120, 120, 0, false))
+        for (heavy in listOf(veil, ShaderKind.KEPLER_DAWN, ShaderKind.VELA_BEACON, ShaderKind.CORONAL_RAIN)) {
+            assertEquals(60, FramePolicy.fps(WallpaperKind.SHADER, heavy, 120, 120, 0, false))
+        }
         assertEquals(120, FramePolicy.fps(WallpaperKind.SHADER, ShaderKind.SILK_AURORA, 120, 120, 0, false))
         assertEquals(15, FramePolicy.fps(WallpaperKind.PHOTO, veil, 120, 120, 0, true))
         assertEquals(20, FramePolicy.thermalLimit(3))

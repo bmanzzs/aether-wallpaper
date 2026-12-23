@@ -43,6 +43,9 @@ internal class FramePacer {
 internal object FramePolicy {
     const val ACTIVE_NS = 2_500_000_000L
 
+    // Only the lightest scenes, drawn with this many pixels, may run at 120 fps.
+    private const val LIGHT_SCENE = 1_620_000
+
     fun thermalLimit(status: Int): Int = when {
         status >= 3 -> 20 // severe
         status >= 2 -> 30 // moderate
@@ -53,10 +56,14 @@ internal object FramePolicy {
     private fun pixelBudget(scene: ShaderKind): Int = when (scene) {
         ShaderKind.VEIL_TRANSIT -> 540_000
         ShaderKind.KUIPER_DRIFT, ShaderKind.SOVEREIGN_RIFT -> 690_000
-        ShaderKind.CARINA_CLIFFS, ShaderKind.KEPLER_DAWN, ShaderKind.AETHER_SANCTUARY,
+        ShaderKind.CARINA_CLIFFS, ShaderKind.AETHER_SANCTUARY,
         ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR, ShaderKind.MIRROR_PINES,
         ShaderKind.BISMUTH_BLOOM, ShaderKind.LODESTONE_SPIRE -> 1_000_000
-        else -> 1_620_000
+        ShaderKind.CORONAL_RAIN -> 1_100_000
+        ShaderKind.KEPLER_DAWN -> 1_150_000
+        ShaderKind.ROCHE_LIMIT, ShaderKind.ROSEN_BRIDGE,
+        ShaderKind.JOVIAN_EYE, ShaderKind.VELA_BEACON -> 1_450_000
+        else -> LIGHT_SCENE
     }
 
     fun fps(
@@ -73,7 +80,7 @@ internal object FramePolicy {
                     load >= 3 -> 20
                     idle && requested <= 30 -> 20
                     idle || load >= 2 -> 30
-                    load > 0 || pixelBudget(scene) <= 1_000_000 -> 60
+                    load > 0 || pixelBudget(scene) < LIGHT_SCENE -> 60
                     else -> 120
                 }
                 min(limit, maximum)

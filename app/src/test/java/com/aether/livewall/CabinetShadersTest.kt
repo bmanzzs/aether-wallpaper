@@ -44,8 +44,7 @@ class CabinetShadersTest {
     fun shadersNeverSquareWithPow() {
         // pow() of a negative base is undefined: some drivers square it, others return NaN (black).
         val all = frags + mapOf(
-            "carina_cliffs" to SpaceMasterShaders.CARINA_CLIFFS_FRAG,
-            "kepler_dawn" to SpaceMasterShaders.KEPLER_DAWN_FRAG
+            "carina_cliffs" to SpaceMasterShaders.CARINA_CLIFFS_FRAG
         )
         all.forEach { (name, src) ->
             assertFalse("$name squares with pow()", Regex("""pow\([^;]*, 2\.0\)""").containsMatchIn(code(src)))

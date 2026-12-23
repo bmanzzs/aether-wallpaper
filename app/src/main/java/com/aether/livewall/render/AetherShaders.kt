@@ -668,4 +668,38 @@ object AetherShaders {
             fragColor = texture(uTex, vUv);
         }
     """.trimIndent()
+
+    /**
+     * Enlarges scenes with very fine detail: a Catmull-Rom filter in five linear reads. It keeps stars and
+     * thin lines crisper than the plain blit does.
+     */
+    val SHARP_BLIT_FRAG = """
+        #version 300 es
+        precision highp float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform sampler2D uTex;
+        void main() {
+            vec2 size = vec2(textureSize(uTex, 0));
+            vec2 at = vUv * size;
+            vec2 middle = floor(at - 0.5) + 0.5;
+            vec2 f = at - middle;
+            // Weights of the four texels in a row. The middle two share one read between them.
+            vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+            vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+            vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+            vec2 w3 = f * f * (-0.5 + 0.5 * f);
+            vec2 w12 = w1 + w2;
+            vec2 p0 = (middle - 1.0) / size;
+            vec2 p12 = (middle + w2 / w12) / size;
+            vec2 p3 = (middle + 2.0) / size;
+            // The four corners hardly count and are left out.
+            vec4 sum = vec4(texture(uTex, p12).rgb, 1.0) * (w12.x * w12.y);
+            sum += vec4(texture(uTex, vec2(p0.x, p12.y)).rgb, 1.0) * (w0.x * w12.y);
+            sum += vec4(texture(uTex, vec2(p3.x, p12.y)).rgb, 1.0) * (w3.x * w12.y);
+            sum += vec4(texture(uTex, vec2(p12.x, p0.y)).rgb, 1.0) * (w12.x * w0.y);
+            sum += vec4(texture(uTex, vec2(p12.x, p3.y)).rgb, 1.0) * (w12.x * w3.y);
+            fragColor = vec4(sum.rgb / sum.a, 1.0);
+        }
+    """.trimIndent()
 }

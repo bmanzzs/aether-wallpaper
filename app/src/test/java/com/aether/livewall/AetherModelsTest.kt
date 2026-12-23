@@ -19,10 +19,10 @@ class AetherModelsTest {
 
     @Test
     fun builtInCollectionCoversAllEnginesAndResolvesSavedIds() {
-        assertEquals(27, BuiltInWallpapers.ALL.size)
+        assertEquals(32, BuiltInWallpapers.ALL.size)
         val complex = BuiltInWallpapers.ALL.count { it.shaderKind.isComplexShowcase }
         val simple = BuiltInWallpapers.ALL.count { !it.shaderKind.isComplexShowcase }
-        assertEquals(25, complex)
+        assertEquals(30, complex)
         assertEquals(2, simple)
         assertEquals(
             BuiltInWallpapers.ALL.size,
@@ -43,6 +43,11 @@ class AetherModelsTest {
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.MIDNIGHT_TOURBILLON_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.BISMUTH_BLOOM_ID })
         assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.LODESTONE_SPIRE_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.ROCHE_LIMIT_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.ROSEN_BRIDGE_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.JOVIAN_EYE_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.CORONAL_RAIN_ID })
+        assertTrue(BuiltInWallpapers.ALL.any { it.id == BuiltInWallpapers.VELA_BEACON_ID })
         for (preset in BuiltInWallpapers.ALL) {
             assertTrue(preset.builtIn)
             assertEquals(WallpaperKind.SHADER, preset.kind)
@@ -54,6 +59,16 @@ class AetherModelsTest {
     }
 
     @Test
+    fun savedChangesSurviveAnUpdateButCaptionsFollowIt() {
+        val now = BuiltInWallpapers.ALL.first { it.id == BuiltInWallpapers.KEPLER_ID }
+        val saved = now.copy(title = "My Earth", subtitle = "An older caption", paletteId = "aurora", speed = 0.6f, zoom = 1.3f)
+        val all = BuiltInWallpapers.withSaved(mapOf(saved.id to saved, "builtin_retired" to saved))
+        assertEquals(BuiltInWallpapers.ALL.map { it.id }, all.map { it.id })
+        assertEquals(saved.copy(subtitle = now.subtitle), all.first { it.id == saved.id })
+        assertEquals(BuiltInWallpapers.ALL - now, all.filter { it.id != saved.id })
+    }
+
+    @Test
     fun savedSceneAndPaletteIdsStayStableAsCollectionsGrow() {
         // Saved wallpapers, overrides and thumbnails refer to these ids: new scenes append only.
         val sceneIds = listOf(
@@ -62,7 +77,8 @@ class AetherModelsTest {
             "ember_lotus", "koi_current", "glowcap_grove", "carina_cliffs", "sovereign_rift",
             "kepler_dawn", "paper_bellows", "silk_spindle", "brass_choir",
             "slipstream_warp", "kuiper_drift", "veil_transit",
-            "bottled_tide", "captive_storm", "midnight_tourbillon", "bismuth_bloom", "lodestone_spire"
+            "bottled_tide", "captive_storm", "midnight_tourbillon", "bismuth_bloom", "lodestone_spire",
+            "roche_limit", "rosen_bridge", "jovian_eye", "coronal_rain", "vela_beacon"
         )
         assertEquals(sceneIds, ShaderKind.entries.map { it.id })
         assertEquals(sceneIds.map { "builtin_$it" }, BuiltInWallpapers.ALL.map { it.id })
@@ -71,7 +87,8 @@ class AetherModelsTest {
             "titanium", "eclipse", "velvet", "alpine", "morpho", "peony", "lagoon", "foxfire",
             "carina", "citadel", "kepler", "washi", "loom", "brass",
             "slipstream", "kuiper", "veil",
-            "mariner", "plasma", "calibre", "bismuth", "lodestone"
+            "mariner", "plasma", "calibre", "bismuth", "lodestone",
+            "roche", "rosen", "jovian", "corona", "vela"
         )
         assertEquals(paletteIds, PalettePreset.ALL.map { it.id })
         val atelier = listOf(ShaderKind.PAPER_BELLOWS, ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR)
@@ -98,11 +115,21 @@ class AetherModelsTest {
             assertEquals(kind, ShaderKind.fromId(kind.id))
         }
         assertEquals(5, cabinet.map { it.defaultPaletteId }.toSet().size)
+        val deepField = listOf(
+            ShaderKind.ROCHE_LIMIT, ShaderKind.ROSEN_BRIDGE, ShaderKind.JOVIAN_EYE,
+            ShaderKind.CORONAL_RAIN, ShaderKind.VELA_BEACON
+        )
+        deepField.forEach { kind ->
+            assertTrue(kind.isComplexShowcase)
+            assertEquals("DEEP FIELD", kind.tierLabel)
+            assertEquals(kind, ShaderKind.fromId(kind.id))
+        }
+        assertEquals(5, deepField.map { it.defaultPaletteId }.toSet().size)
     }
 
     @Test
     fun allPalettesHaveNormalizedRgbAndUniqueIds() {
-        assertEquals(29, PalettePreset.ALL.size)
+        assertEquals(34, PalettePreset.ALL.size)
         assertEquals(PalettePreset.ALL.size, PalettePreset.ALL.map { it.id }.toSet().size)
         PalettePreset.ALL.forEach { palette ->
             listOf(

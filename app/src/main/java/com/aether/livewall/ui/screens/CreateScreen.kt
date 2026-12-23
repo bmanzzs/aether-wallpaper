@@ -287,6 +287,7 @@ fun CreateScreen(
                     val pal = PalettePreset.byId(preset.paletteId)
                     val tierTag = when {
                         preset.shaderKind == ShaderKind.AETHER_SANCTUARY -> "Flagship"
+                        preset.shaderKind.tierLabel == "DEEP FIELD" -> "Deep Field"
                         preset.shaderKind.tierLabel == "CABINET OF WONDERS" -> "Wonder"
                         preset.shaderKind.tierLabel == "VOYAGE EDITION" -> "Voyage"
                         preset.shaderKind.tierLabel == "KINETIC ATELIER" -> "Atelier"

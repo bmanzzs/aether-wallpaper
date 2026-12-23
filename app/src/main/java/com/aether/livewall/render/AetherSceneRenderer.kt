@@ -43,12 +43,15 @@ class AetherSceneRenderer {
     private val shaderPrograms = arrayOfNulls<ShaderProgram>(ShaderKind.entries.size)
     private val shaderFailed = BooleanArray(ShaderKind.entries.size)
     private var voyageTexture = 0
+    private var mapTexture = 0
+    private var mapOwner: ShaderKind? = null
     private var videoProgram: MediaProgram? = null
     private var videoProgramFailed = false
     private var imageProgram: MediaProgram? = null
     private var imageProgramFailed = false
-    private var blitProgram: BlitProgram? = null
-    private var blitProgramFailed = false
+    // [0] plain, [1] sharp
+    private val blitPrograms = arrayOfNulls<BlitProgram>(2)
+    private val blitFailed = BooleanArray(2)
 
     private var width = 1
     private var height = 1
@@ -169,8 +172,8 @@ class AetherSceneRenderer {
         Matrix.setIdentityM(texMatrix, 0)
     }
 
-    // One 256 KiB volume per EGL context, shared by the Voyage and Cabinet scenes. The single-sampler
-    // programs use the default unit 0. Its 3D binding is independent of the 2D blit and video.
+    // One 256 KiB volume per EGL context, shared by the Voyage, Cabinet and Deep Field scenes. It stays
+    // on unit 0, where its 3D binding is independent of the 2D blit and video.
     private fun ensureVoyageTexture(): Boolean {
         if (voyageTexture != 0) return true
         val id = IntArray(1)
@@ -197,45 +200,84 @@ class AetherSceneRenderer {
         return true
     }
 
+    // A scene with a map draws it once, when first shown. One map is kept: about 6 MB with its mip levels.
+    private fun ensureMap(kind: ShaderKind, map: SceneMap): Boolean {
+        if (mapOwner == kind) return true
+        releaseMap()
+        val program = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, map.frag, "${kind.id}.map")
+        if (program == 0) return false
+        if (GLES30.glGetUniformLocation(program, "uVoyageNoise") >= 0 && !ensureVoyageTexture()) {
+            GLES30.glDeleteProgram(program)
+            return false
+        }
+        GLES30.glGetError() // forget anything older than the map
+        val ids = IntArray(2)
+        GLES30.glGenTextures(1, ids, 0)
+        GLES30.glGenFramebuffers(1, ids, 1)
+        val target = GLES30.GL_TEXTURE_2D
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(target, ids[0])
+        val levels = 32 - Integer.numberOfLeadingZeros(maxOf(map.width, map.height))
+        GLES30.glTexStorage2D(target, levels, GLES30.GL_RGBA8, map.width, map.height)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T,
+            if (map.clampV) GLES30.GL_CLAMP_TO_EDGE else GLES30.GL_REPEAT)
+        if (GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty().contains("GL_EXT_texture_filter_anisotropic")) {
+            GLES30.glTexParameterf(target, GLES11Ext.GL_TEXTURE_MAX_ANISOTROPY_EXT, 4f)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, ids[1])
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, target, ids[0], 0)
+        val complete = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE
+        if (complete) {
+            GLES30.glUseProgram(program)
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uResolution"), map.width.toFloat(), map.height.toFloat())
+            GLES30.glViewport(0, 0, map.width, map.height)
+            GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+            // Short bands let the launcher's own drawing in between on slow GPUs.
+            val band = (map.height / MAP_BANDS).coerceAtLeast(1)
+            for (y in 0 until map.height step band) {
+                GLES30.glScissor(0, y, map.width, band)
+                drawQuad()
+                GLES30.glFlush()
+            }
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        if (complete) GLES30.glGenerateMipmap(target)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glDeleteFramebuffers(1, ids, 1)
+        GLES30.glDeleteProgram(program)
+        mapTexture = ids[0]
+        val error = GLES30.glGetError()
+        if (!complete || error != GLES30.GL_NO_ERROR) {
+            Log.e(TAG, "Map for ${kind.id} failed: 0x${error.toString(16)}")
+            releaseMap()
+            return false
+        }
+        mapOwner = kind
+        return true
+    }
+
+    private fun releaseMap() {
+        if (mapTexture != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(mapTexture), 0)
+            mapTexture = 0
+        }
+        mapOwner = null
+    }
+
+    /** Must run before the target framebuffer is bound: making a map binds its own. */
     private fun ensureShaderProgram(kind: ShaderKind): ShaderProgram? {
         val idx = kind.ordinal
-        shaderPrograms[idx]?.let { return it }
         if (!shaderFailed[idx]) {
-            val frag = when (kind) {
-                ShaderKind.AETHER_SANCTUARY -> AetherShaders.SANCTUARY_FRAG
-                ShaderKind.GARGANTUA -> AetherMasterShaders.GARGANTUA_FRAG
-                ShaderKind.ASTRAL_MEDUSA -> AetherMasterShaders.MEDUSA_FRAG
-                ShaderKind.SHATTERED_PRISM -> AetherMasterShaders.PRISM_FRAG
-                ShaderKind.NEON_RAIN -> AetherMasterShaders.NEON_RAIN_FRAG
-                ShaderKind.GILDED_KINTSUGI -> AetherMasterShaders.KINTSUGI_FRAG
-                ShaderKind.SILK_AURORA -> AetherShaders.AURORA_FRAG
-                ShaderKind.LIQUID_OBSIDIAN -> AetherShaders.OBSIDIAN_FRAG
-                ShaderKind.MIRROR_PINES -> NatureShaders.MIRROR_PINES_FRAG
-                ShaderKind.GLASSWING -> NatureShaders.GLASSWING_FRAG
-                ShaderKind.EMBER_LOTUS -> NatureShaders.EMBER_LOTUS_FRAG
-                ShaderKind.KOI_CURRENT -> NatureShaders.KOI_CURRENT_FRAG
-                ShaderKind.GLOWCAP_GROVE -> NatureShaders.GLOWCAP_GROVE_FRAG
-                ShaderKind.CARINA_CLIFFS -> SpaceMasterShaders.CARINA_CLIFFS_FRAG
-                ShaderKind.SOVEREIGN_RIFT -> SpaceMasterShaders.SOVEREIGN_RIFT_FRAG
-                ShaderKind.KEPLER_DAWN -> SpaceMasterShaders.KEPLER_DAWN_FRAG
-                ShaderKind.PAPER_BELLOWS -> AtelierShaders.PAPER_BELLOWS_FRAG
-                ShaderKind.SILK_SPINDLE -> AtelierShaders.SILK_SPINDLE_FRAG
-                ShaderKind.BRASS_CHOIR -> AtelierShaders.BRASS_CHOIR_FRAG
-                ShaderKind.SLIPSTREAM_WARP -> SpaceVoyageShaders.SLIPSTREAM_WARP_FRAG
-                ShaderKind.KUIPER_DRIFT -> SpaceVoyageShaders.KUIPER_DRIFT_FRAG
-                ShaderKind.VEIL_TRANSIT -> SpaceVoyageShaders.VEIL_TRANSIT_FRAG
-                ShaderKind.BOTTLED_TIDE -> CabinetShaders.BOTTLED_TIDE_FRAG
-                ShaderKind.CAPTIVE_STORM -> CabinetShaders.CAPTIVE_STORM_FRAG
-                ShaderKind.MIDNIGHT_TOURBILLON -> CabinetShaders.MIDNIGHT_TOURBILLON_FRAG
-                ShaderKind.BISMUTH_BLOOM -> CabinetShaders.BISMUTH_BLOOM_FRAG
-                ShaderKind.LODESTONE_SPIRE -> CabinetShaders.LODESTONE_SPIRE_FRAG
-            }
-            val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
-            if (id != 0) {
-                if (GLES30.glGetUniformLocation(id, "uVoyageNoise") < 0 || ensureVoyageTexture()) {
-                    return ShaderProgram(id).also { shaderPrograms[idx] = it }
-                }
-                GLES30.glDeleteProgram(id)
+            val program = shaderPrograms[idx] ?: createShaderProgram(kind)?.also { shaderPrograms[idx] = it }
+            if (program != null) {
+                val map = SceneMaps.forScene(kind)
+                if (map == null || ensureMap(kind, map)) return program
+                GLES30.glDeleteProgram(program.id)
+                shaderPrograms[idx] = null
             }
             shaderFailed[idx] = true
             Log.e(TAG, "Shader ${kind.id} failed; falling back to ${ShaderKind.SILK_AURORA.id}")
@@ -247,15 +289,58 @@ class AetherSceneRenderer {
         }
     }
 
-    private fun ensureBlitProgram(): BlitProgram? {
-        blitProgram?.let { return it }
-        if (blitProgramFailed) return null
-        val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, AetherShaders.BLIT_FRAG, "blit")
-        if (id == 0) {
-            blitProgramFailed = true
-            return null
+    private fun createShaderProgram(kind: ShaderKind): ShaderProgram? {
+        val frag = when (kind) {
+            ShaderKind.AETHER_SANCTUARY -> AetherShaders.SANCTUARY_FRAG
+            ShaderKind.GARGANTUA -> AetherMasterShaders.GARGANTUA_FRAG
+            ShaderKind.ASTRAL_MEDUSA -> AetherMasterShaders.MEDUSA_FRAG
+            ShaderKind.SHATTERED_PRISM -> AetherMasterShaders.PRISM_FRAG
+            ShaderKind.NEON_RAIN -> AetherMasterShaders.NEON_RAIN_FRAG
+            ShaderKind.GILDED_KINTSUGI -> AetherMasterShaders.KINTSUGI_FRAG
+            ShaderKind.SILK_AURORA -> AetherShaders.AURORA_FRAG
+            ShaderKind.LIQUID_OBSIDIAN -> AetherShaders.OBSIDIAN_FRAG
+            ShaderKind.MIRROR_PINES -> NatureShaders.MIRROR_PINES_FRAG
+            ShaderKind.GLASSWING -> NatureShaders.GLASSWING_FRAG
+            ShaderKind.EMBER_LOTUS -> NatureShaders.EMBER_LOTUS_FRAG
+            ShaderKind.KOI_CURRENT -> NatureShaders.KOI_CURRENT_FRAG
+            ShaderKind.GLOWCAP_GROVE -> NatureShaders.GLOWCAP_GROVE_FRAG
+            ShaderKind.CARINA_CLIFFS -> SpaceMasterShaders.CARINA_CLIFFS_FRAG
+            ShaderKind.SOVEREIGN_RIFT -> SpaceMasterShaders.SOVEREIGN_RIFT_FRAG
+            ShaderKind.KEPLER_DAWN -> DeepFieldShaders.KEPLER_DAWN_FRAG
+            ShaderKind.PAPER_BELLOWS -> AtelierShaders.PAPER_BELLOWS_FRAG
+            ShaderKind.SILK_SPINDLE -> AtelierShaders.SILK_SPINDLE_FRAG
+            ShaderKind.BRASS_CHOIR -> AtelierShaders.BRASS_CHOIR_FRAG
+            ShaderKind.SLIPSTREAM_WARP -> SpaceVoyageShaders.SLIPSTREAM_WARP_FRAG
+            ShaderKind.KUIPER_DRIFT -> SpaceVoyageShaders.KUIPER_DRIFT_FRAG
+            ShaderKind.VEIL_TRANSIT -> SpaceVoyageShaders.VEIL_TRANSIT_FRAG
+            ShaderKind.BOTTLED_TIDE -> CabinetShaders.BOTTLED_TIDE_FRAG
+            ShaderKind.CAPTIVE_STORM -> CabinetShaders.CAPTIVE_STORM_FRAG
+            ShaderKind.MIDNIGHT_TOURBILLON -> CabinetShaders.MIDNIGHT_TOURBILLON_FRAG
+            ShaderKind.BISMUTH_BLOOM -> CabinetShaders.BISMUTH_BLOOM_FRAG
+            ShaderKind.LODESTONE_SPIRE -> CabinetShaders.LODESTONE_SPIRE_FRAG
+            ShaderKind.ROCHE_LIMIT -> DeepFieldShaders.ROCHE_LIMIT_FRAG
+            ShaderKind.ROSEN_BRIDGE -> DeepFieldShaders.ROSEN_BRIDGE_FRAG
+            ShaderKind.JOVIAN_EYE -> DeepFieldShaders.JOVIAN_EYE_FRAG
+            ShaderKind.CORONAL_RAIN -> DeepFieldShaders.CORONAL_RAIN_FRAG
+            ShaderKind.VELA_BEACON -> DeepFieldShaders.VELA_BEACON_FRAG
         }
-        return BlitProgram(id).also { blitProgram = it }
+        val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, kind.id)
+        if (id == 0) return null
+        if (GLES30.glGetUniformLocation(id, "uVoyageNoise") < 0 || ensureVoyageTexture()) return ShaderProgram(id)
+        GLES30.glDeleteProgram(id)
+        return null
+    }
+
+    private fun ensureBlitProgram(sharp: Boolean): BlitProgram? {
+        val slot = if (sharp) 1 else 0
+        blitPrograms[slot]?.let { return it }
+        if (!blitFailed[slot]) {
+            val frag = if (sharp) AetherShaders.SHARP_BLIT_FRAG else AetherShaders.BLIT_FRAG
+            val id = tryCompileProgram(AetherShaders.FULLSCREEN_VERT, frag, "blit")
+            if (id != 0) return BlitProgram(id).also { blitPrograms[slot] = it }
+            blitFailed[slot] = true
+        }
+        return if (sharp) ensureBlitProgram(false) else null
     }
 
     private fun ensureFbo(targetW: Int, targetH: Int): Boolean {
@@ -389,19 +474,26 @@ class AetherSceneRenderer {
         rippleCount: Int,
         requestedScale: Float
     ) {
+        val prog = ensureShaderProgram(config.shaderKind)
+        if (prog == null) {
+            GLES30.glClearColor(bgR, bgG, bgB, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            return
+        }
         val clamped = requestedScale.coerceIn(0.20f, 1.0f)
         val useFbo = clamped < 0.98f && width >= 64 && height >= 64
         if (useFbo) {
             val rw = (width * clamped).roundToInt().coerceAtLeast(16)
             val rh = (height * clamped).roundToInt().coerceAtLeast(16)
             if (ensureFbo(rw, rh)) {
-                val blit = ensureBlitProgram()
+                // Scenes with a map are full of detail finer than the reduced picture.
+                val blit = ensureBlitProgram(sharp = SceneMaps.forScene(config.shaderKind) != null)
                 if (blit != null) {
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fboId)
                     // Hint tiled mobile GPUs to discard the previous frame instead of reloading it from RAM.
                     GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, FBO_COLOR_ATTACHMENTS, 0)
                     GLES30.glViewport(0, 0, rw, rh)
-                    drawShader(config, timeSec, rw.toFloat(), rh.toFloat(), rippleUniform, rippleCount)
+                    drawShader(prog, config, timeSec, rw.toFloat(), rh.toFloat(), rippleUniform, rippleCount)
 
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
                     GLES30.glViewport(0, 0, width, height)
@@ -414,7 +506,7 @@ class AetherSceneRenderer {
             }
         }
         GLES30.glViewport(0, 0, width, height)
-        drawShader(config, timeSec, width.toFloat(), height.toFloat(), rippleUniform, rippleCount)
+        drawShader(prog, config, timeSec, width.toFloat(), height.toFloat(), rippleUniform, rippleCount)
     }
 
     private fun ensureMediaState(config: WallpaperConfig) {
@@ -605,6 +697,7 @@ class AetherSceneRenderer {
     }
 
     private fun drawShader(
+        prog: ShaderProgram,
         config: WallpaperConfig,
         timeSec: Float,
         resW: Float,
@@ -612,12 +705,6 @@ class AetherSceneRenderer {
         rippleUniform: FloatArray,
         rippleCount: Int
     ) {
-        val prog = ensureShaderProgram(config.shaderKind)
-        if (prog == null) {
-            GLES30.glClearColor(bgR, bgG, bgB, 1f)
-            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-            return
-        }
         GLES30.glUseProgram(prog.id)
         GLES30.glUniform1f(prog.uTime, timeSec * config.speed)
         GLES30.glUniform2f(
@@ -629,6 +716,7 @@ class AetherSceneRenderer {
             prog.config = config
             prog.width = resW
             prog.height = resH
+            if (prog.uBake >= 0) GLES30.glUniform1i(prog.uBake, 1)
             GLES30.glUniform2f(prog.uResolution, resW, resH)
             GLES30.glUniform2f(prog.uOffset, config.posX, config.posY)
             GLES30.glUniform1f(prog.uZoom, config.zoom)
@@ -774,6 +862,7 @@ class AetherSceneRenderer {
     fun release() {
         releaseMedia()
         releaseFbo()
+        releaseMap()
         if (voyageTexture != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(voyageTexture), 0)
             voyageTexture = 0
@@ -789,9 +878,11 @@ class AetherSceneRenderer {
         imageProgram?.let { GLES30.glDeleteProgram(it.id) }
         imageProgram = null
         imageProgramFailed = false
-        blitProgram?.let { GLES30.glDeleteProgram(it.id) }
-        blitProgram = null
-        blitProgramFailed = false
+        for (i in blitPrograms.indices) {
+            blitPrograms[i]?.let { GLES30.glDeleteProgram(it.id) }
+            blitPrograms[i] = null
+            blitFailed[i] = false
+        }
         if (quadVbo != 0) {
             GLES30.glDeleteBuffers(1, intArrayOf(quadVbo), 0)
             quadVbo = 0
@@ -860,6 +951,7 @@ class AetherSceneRenderer {
         val uAccent = GLES30.glGetUniformLocation(id, "uAccent")
         val uRipples = GLES30.glGetUniformLocation(id, "uRipples")
         val uRippleCount = GLES30.glGetUniformLocation(id, "uRippleCount")
+        val uBake = GLES30.glGetUniformLocation(id, "uBake")
     }
 
     private class MediaProgram(val id: Int, isVideo: Boolean) {
@@ -888,6 +980,7 @@ class AetherSceneRenderer {
 
     companion object {
         private const val TAG = "AetherSceneRenderer"
+        private const val MAP_BANDS = 16
         private val FBO_COLOR_ATTACHMENTS = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
     }
 }
