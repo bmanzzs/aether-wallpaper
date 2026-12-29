@@ -1,22 +1,17 @@
 package com.aether.livewall.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -41,7 +35,6 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,23 +46,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as mix
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.aether.livewall.R
 import com.aether.livewall.model.PalettePreset
 import com.aether.livewall.model.ShaderKind
@@ -79,10 +78,19 @@ import com.aether.livewall.ui.components.AetherIcon
 import com.aether.livewall.ui.components.AetherIconKind
 import com.aether.livewall.ui.components.GlassCard
 import com.aether.livewall.ui.components.GlowingPrimaryButton
-import com.aether.livewall.ui.components.LiveWallpaperSurface
+import com.aether.livewall.ui.components.KeptLayer
+import com.aether.livewall.ui.components.MoreHint
+import com.aether.livewall.ui.components.PaletteDots
+import com.aether.livewall.ui.components.Pill
 import com.aether.livewall.ui.components.StatusBadge
+import com.aether.livewall.ui.components.TintedText
 import com.aether.livewall.ui.components.WallpaperThumbImage
+import com.aether.livewall.ui.components.blockTouches
+import com.aether.livewall.ui.components.glass
+import com.aether.livewall.ui.components.scrollBar
+import com.aether.livewall.ui.components.scrollFade
 import com.aether.livewall.ui.components.tactilePress
+import com.aether.livewall.ui.components.tintedGlass
 import com.aether.livewall.ui.theme.AetherColors
 import com.aether.livewall.ui.theme.AetherMotion
 import com.aether.livewall.ui.theme.LocalAetherAccent
@@ -182,20 +190,30 @@ private fun Modifier.captionShade(fade: Dp) = drawWithCache {
     }
 }
 
+private val TopVeil = Brush.verticalGradient(
+    0f to Color(0xDF04050B),
+    0.45f to Color(0x9904050B),
+    1f to Color.Transparent
+)
+
+/** Where a wallpaper is in use, if anywhere. */
+private enum class InUse(val label: String, val shortLabel: String, val tone: Color) {
+    BOTH("Home & Lock", "Both", AetherColors.Mint),
+    HOME("Home", "Home", AetherColors.Cyan),
+    LOCK("Lock", "Lock", AetherColors.Violet)
+}
+
+/** Controls over the live picture. The picture itself lies behind the whole app. */
 @Composable
 fun GalleryScreen(
     wallpapers: List<WallpaperConfig>,
-    selectedId: String,
+    selected: WallpaperConfig,
     activeHomeId: String,
     activeLockId: String,
     isLiveWallpaperActive: Boolean,
     paused: Boolean,
-    thermalLimit: Int,
-    targetFps: Int,
-    shaderScale: Float,
-    ripplesEnabled: Boolean,
-    previewActive: Boolean = true,
     showGrid: Boolean,
+    prepareGrid: Boolean,
     onShowGridChange: (Boolean) -> Unit,
     onSelect: (WallpaperConfig) -> Unit,
     onOpenEditor: (WallpaperConfig) -> Unit,
@@ -204,119 +222,27 @@ fun GalleryScreen(
     onOpenCreate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalAetherAccent.current
-    val selected = wallpapers.firstOrNull { it.id == selectedId } ?: wallpapers.first()
-    val builtIns = wallpapers.filter { it.builtIn }
-    val customs = wallpapers.filterNot { it.builtIn }
-    val allItems = builtIns + customs
     val compact = LocalConfiguration.current.screenHeightDp < 760
-    var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
+    fun inUse(item: WallpaperConfig): InUse? = when {
+        !isLiveWallpaperActive -> null
+        item.id == activeHomeId && item.id == activeLockId -> InUse.BOTH
+        item.id == activeHomeId -> InUse.HOME
+        item.id == activeLockId -> InUse.LOCK
+        else -> null
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Pause/remove the gallery surface while the editor or Spatial Vault grid is open so two shaders never run at once.
-        if (previewActive && !showGrid) {
-            LiveWallpaperSurface(
-                config = selected,
-                targetFps = targetFps,
-                shaderScale = shaderScale,
-                paused = paused,
-                thermalLimit = thermalLimit,
-                interactiveRipples = ripplesEnabled,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        // Keeps status icons and brand crisp over bright scenes
+        Box(Modifier.fillMaxWidth().height(150.dp).background(TopVeil))
 
-        // Top ambient contrast veil keeps status icons and brand crisp over bright scenes
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xDF04050B),
-                        0.45f to Color(0x9904050B),
-                        1f to Color.Transparent
-                    )
-                )
-        )
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Header(isLiveWallpaperActive, paused, onOpenSetup)
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-        ) {
-            // Spatial Floating Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Color(0x9C0A0E1B))
-                        .border(
-                            1.dp,
-                            Brush.horizontalGradient(
-                                listOf(Color.White.copy(alpha = 0.24f), accent.primary.copy(alpha = 0.28f))
-                            ),
-                            RoundedCornerShape(99.dp)
-                        )
-                        .padding(start = 8.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF070B16))
-                            .border(1.dp, accent.primary.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_launcher_foreground),
-                            contentDescription = null,
-                            modifier = Modifier.size(26.dp).scale(1.55f)
-                        )
-                    }
-                    Text(
-                        text = "Aether",
-                        color = AetherColors.TextPrimary,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
-                    )
-                }
-
-                Box(modifier = Modifier.tactilePress(onClick = onOpenSetup)) {
-                    if (isLiveWallpaperActive) {
-                        StatusBadge(
-                            text = if (paused) "Paused" else "Live · Auto",
-                            toneColor = AetherColors.Mint,
-                            glow = true
-                        )
-                    } else {
-                        StatusBadge(
-                            text = "Set up",
-                            toneColor = AetherColors.Amber,
-                            glow = true
-                        )
-                    }
-                }
-            }
-
-            // Open interactive canvas above; choreographed adaptive hero caption anchored cleanly at bottom
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.BottomStart
-            ) {
+            // Open interactive canvas above, caption anchored at the bottom
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomStart) {
                 AnimatedContent(
                     targetState = selected,
+                    contentKey = { it.id },
                     modifier = Modifier.fillMaxWidth().captionShade(if (compact) 54.dp else 88.dp),
                     transitionSpec = {
                         (fadeIn(AetherMotion.spatialGlide()) +
@@ -329,168 +255,7 @@ fun GalleryScreen(
                     },
                     label = "heroInfo"
                 ) { item ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 8.dp)
-                    ) {
-                        val badgeText = when {
-                            item.kind == WallpaperKind.VIDEO -> "LOOPING VIDEO"
-                            item.kind == WallpaperKind.ANIMATED_IMAGE -> "ANIMATED IMAGE"
-                            item.kind == WallpaperKind.PHOTO -> "LIVING PHOTO"
-                            !item.builtIn -> "CUSTOM REMIX"
-                            else -> item.shaderKind.tierLabel
-                        }
-                        val badgeColor = when {
-                            item.kind == WallpaperKind.VIDEO -> AetherColors.Cyan
-                            item.kind != WallpaperKind.SHADER -> AetherColors.Violet
-                            item.shaderKind.tierLabel == "DEEP FIELD" -> accent.primary
-                            item.shaderKind.tierLabel == "VOYAGE EDITION" -> accent.primary
-                            item.shaderKind.tierLabel == "CABINET OF WONDERS" -> AetherColors.Violet
-                            item.shaderKind.isComplexShowcase -> AetherColors.Champagne
-                            else -> AetherColors.Violet
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(badgeColor.copy(alpha = 0.14f))
-                                    .border(1.dp, badgeColor.copy(alpha = 0.42f), RoundedCornerShape(99.dp))
-                                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(width = 12.dp, height = 2.5.dp)
-                                        .clip(CircleShape)
-                                        .background(badgeColor)
-                                )
-                                Text(
-                                    text = badgeText,
-                                    color = badgeColor,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.25.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-
-                            if (isLiveWallpaperActive) {
-                                val onHome = item.id == activeHomeId
-                                val onLock = item.id == activeLockId
-                                when {
-                                    onHome && onLock -> StatusBadge(text = "Home & Lock", toneColor = AetherColors.Mint, glow = true)
-                                    onHome -> StatusBadge(text = "Home", toneColor = AetherColors.Cyan, glow = true)
-                                    onLock -> StatusBadge(text = "Lock", toneColor = AetherColors.Violet, glow = true)
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Text(
-                            text = item.title,
-                            color = Color.White,
-                            fontSize = if (compact) 28.sp else 34.sp,
-                            lineHeight = if (compact) 31.sp else 38.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-1.0).sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = item.subtitle.ifEmpty { "Tap anywhere on the canvas to ripple" },
-                            color = CaptionColor,
-                            fontSize = if (compact) 13.sp else 14.sp,
-                            lineHeight = if (compact) 17.sp else 19.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            GlowingPrimaryButton(
-                                text = "Preview & Tune",
-                                icon = AetherIconKind.SLIDERS,
-                                onClick = { onOpenEditor(item) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            val onHome = item.id == activeHomeId
-                            val onLock = item.id == activeLockId
-                            val isCurrentLive = isLiveWallpaperActive && (onHome || onLock)
-                            val applyLabel = when {
-                                !isCurrentLive -> "Apply"
-                                onHome && onLock -> "Both"
-                                onHome -> "Home"
-                                else -> "Lock"
-                            }
-                            val applyTone = when {
-                                !isCurrentLive -> AetherColors.TextPrimary
-                                onHome && onLock -> AetherColors.Mint
-                                onHome -> AetherColors.Cyan
-                                else -> AetherColors.Violet
-                            }
-                            val btnShape = RoundedCornerShape(19.dp)
-                            Box(
-                                modifier = Modifier
-                                    .height(52.dp)
-                                    .tactilePress { onQuickApply(item) }
-                                    .clip(btnShape)
-                                    .background(
-                                        if (isCurrentLive) {
-                                            Brush.linearGradient(
-                                                listOf(applyTone.copy(alpha = 0.24f), applyTone.copy(alpha = 0.12f))
-                                            )
-                                        } else {
-                                            Brush.verticalGradient(
-                                                listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))
-                                            )
-                                        }
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isCurrentLive) applyTone.copy(alpha = 0.62f)
-                                        else Color.White.copy(alpha = 0.26f),
-                                        btnShape
-                                    )
-                                    .padding(horizontal = 20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (isCurrentLive) {
-                                        AetherIcon(
-                                            kind = AetherIconKind.CHECK,
-                                            tint = applyTone,
-                                            size = 16.dp
-                                        )
-                                    }
-                                    Text(
-                                        text = applyLabel,
-                                        color = applyTone,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    HeroCaption(item, inUse(item), compact, { onOpenEditor(item) }, { onQuickApply(item) })
                 }
             }
 
@@ -503,255 +268,463 @@ fun GalleryScreen(
                     .padding(top = if (compact) 2.dp else 6.dp, bottom = if (compact) 90.dp else 102.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Collection",
-                            color = AetherColors.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.2).sp
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accent.primary.copy(alpha = 0.14f))
-                                .border(1.dp, accent.primary.copy(alpha = 0.32f), CircleShape)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = allItems.size.toString(),
-                                color = accent.primary,
-                                style = TextStyle(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                )
-                            )
-                        }
-                    }
+                DeckHeader(wallpapers.size, onBrowseAll = { onShowGridChange(true) })
 
-                    Row(
-                        modifier = Modifier
-                            .tactilePress { onShowGridChange(true) }
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, accent.primary.copy(alpha = 0.34f), RoundedCornerShape(99.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AetherIcon(AetherIconKind.GRID, accent.primary, 13.dp)
-                        Text(
-                            text = "Browse all",
-                            color = accent.primary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                val selectedIndex = wallpapers.indexOfFirst { it.id == selected.id }
+                val listState = rememberLazyListState(selectedIndex.coerceAtLeast(0))
+                LaunchedEffect(selectedIndex) {
+                    if (selectedIndex >= 0) listState.animateScrollToItem(selectedIndex)
                 }
-
-                val listState = rememberLazyListState()
-                val selectedIdx = allItems.indexOfFirst { it.id == selected.id }
-                LaunchedEffect(selectedIdx) {
-                    if (selectedIdx >= 0) {
-                        listState.animateScrollToItem(selectedIdx)
-                    }
-                }
-
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier.height(if (compact) 112.dp else 172.dp),
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(11.dp)
-                ) {
-                    items(allItems, key = { it.id }) { item ->
-                        WallpaperCarouselCard(
-                            item = item,
-                            selected = item.id == selected.id,
-                            isHome = isLiveWallpaperActive && item.id == activeHomeId,
-                            isLock = isLiveWallpaperActive && item.id == activeLockId,
-                            onClick = { onSelect(item) }
-                        )
-                    }
-                    item(key = "add_new_tile") {
-                        AddWallpaperCard(onClick = onOpenCreate)
-                    }
-                }
-            }
-        }
-
-        // Spatial Vault: Full Filterable All-Wallpapers Overlay
-        AnimatedVisibility(
-            visible = showGrid,
-            enter = fadeIn(AetherMotion.spatialGlide()) +
-                scaleIn(initialScale = 0.94f, animationSpec = AetherMotion.spatialGlide()) +
-                slideInVertically(AetherMotion.spatialGlide()) { it / 8 },
-            exit = fadeOut(AetherMotion.spatialSnap()) +
-                scaleOut(targetScale = 0.96f, animationSpec = AetherMotion.spatialSnap()) +
-                slideOutVertically(AetherMotion.spatialSnap()) { it / 10 },
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val visibleFilters = remember(customs.size) {
-                if (customs.isNotEmpty()) VaultFilter.entries else VaultFilter.entries.filterNot { it == VaultFilter.CUSTOM }
-            }
-            val filteredItems = remember(allItems, activeFilter) {
-                allItems.filter { matchesVaultFilter(it, activeFilter) }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(AetherColors.Obsidian)
-            ) {
-                // Soft ambient top glow harmonizing with active wallpaper palette
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(
-                                    accent.primary.copy(alpha = 0.16f),
-                                    accent.secondary.copy(alpha = 0.08f),
-                                    Color.Transparent
-                                ),
-                                radius = 720f
-                            )
-                        )
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                ) {
-                    Row(
+                Box {
+                    LazyRow(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .height(if (compact) 112.dp else 172.dp)
+                            .scrollFade(listState, Orientation.Horizontal, 30.dp),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "All Wallpapers",
-                                color = AetherColors.TextPrimary,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.6).sp
-                            )
-                            Text(
-                                text = "${filteredItems.size} live designs ready for your screen",
-                                color = AetherColors.TextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .tactilePress { onShowGridChange(false) }
-                                .clip(RoundedCornerShape(99.dp))
-                                .background(Color.White.copy(alpha = 0.11f))
-                                .border(
-                                    1.dp,
-                                    Brush.horizontalGradient(
-                                        listOf(Color.White.copy(alpha = 0.28f), accent.primary.copy(alpha = 0.35f))
-                                    ),
-                                    RoundedCornerShape(99.dp)
-                                )
-                                .padding(horizontal = 18.dp, vertical = 9.dp)
-                        ) {
-                            Text(
-                                text = "Done",
-                                color = AetherColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    // Instant Category Filter Pills
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    ) {
-                        items(visibleFilters, key = { it.name }) { filter ->
-                            val isSelected = activeFilter == filter
-                            val bg by animateColorAsState(
-                                targetValue = if (isSelected) accent.primary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f),
-                                label = "vaultChipBg"
-                            )
-                            val borderCol by animateColorAsState(
-                                targetValue = if (isSelected) accent.primary.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
-                                label = "vaultChipBorder"
-                            )
-                            val textCol by animateColorAsState(
-                                targetValue = if (isSelected) Color.White else AetherColors.TextSecondary,
-                                label = "vaultChipText"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .tactilePress(pressedScale = 0.94f) { activeFilter = filter }
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(bg)
-                                    .border(1.dp, borderCol, RoundedCornerShape(99.dp))
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = filter.label,
-                                    color = textCol,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-
-                    // Without this the grid stays on the card it showed last, wherever the new list puts it.
-                    val gridState = rememberLazyGridState()
-                    LaunchedEffect(activeFilter) { gridState.scrollToItem(0) }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        state = gridState,
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        gridItems(filteredItems, key = { "grid_${it.id}" }) { item ->
-                            WallpaperGridCard(
+                        items(wallpapers, key = { it.id }, contentType = { "card" }) { item ->
+                            WallpaperCarouselCard(
                                 item = item,
                                 selected = item.id == selected.id,
-                                isHome = isLiveWallpaperActive && item.id == activeHomeId,
-                                isLock = isLiveWallpaperActive && item.id == activeLockId,
-                                onClick = {
-                                    onSelect(item)
-                                    onShowGridChange(false)
-                                },
-                                modifier = Modifier.animateItem(
-                                    placementSpec = AetherMotion.spatialGlide()
-                                )
+                                inUse = inUse(item),
+                                onClick = { onSelect(item) }
                             )
                         }
+                        item(key = "add_new_tile") {
+                            AddWallpaperCard(onClick = onOpenCreate)
+                        }
                     }
+                    MoreHint(listState, Orientation.Horizontal, Modifier.padding(end = 10.dp), onlyAtStart = true)
                 }
             }
         }
+
+        // Spatial Vault: all wallpapers with filters
+        KeptLayer(
+            visible = showGrid,
+            prepare = prepareGrid,
+            modifier = Modifier.fillMaxSize(),
+            look = { open ->
+                alpha = open
+                scaleX = lerp(0.95f, 1f, open)
+                scaleY = scaleX
+                translationY = size.height / 10f * (1f - open)
+            }
+        ) {
+            Vault(
+                wallpapers = wallpapers,
+                selectedId = selected.id,
+                inUse = ::inUse,
+                onPick = {
+                    onSelect(it)
+                    onShowGridChange(false)
+                },
+                onClose = { onShowGridChange(false) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun Header(isLive: Boolean, paused: Boolean, onOpenSetup: () -> Unit) {
+    val accent = LocalAetherAccent.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier
+                .glass(Pill, rim = {
+                    Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.24f), accent.primary.copy(alpha = 0.28f))
+                    )
+                }) { SolidColor(Color(0x9C0A0E1B)) }
+                .padding(start = 8.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(Pill))
+                    .glass(Pill, rim = {
+                        SolidColor(accent.primary.copy(alpha = 0.45f))
+                    }) { SolidColor(Color(0xFF070B16)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp).scale(1.55f)
+                )
+            }
+            Text(
+                text = "Aether",
+                color = AetherColors.TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp
+            )
+        }
+
+        Box(modifier = Modifier.tactilePress(onClick = onOpenSetup)) {
+            StatusBadge(
+                text = if (!isLive) "Set up" else if (paused) "Paused" else "Live · Auto",
+                toneColor = if (isLive) AetherColors.Mint else AetherColors.Amber,
+                glow = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroCaption(
+    item: WallpaperConfig,
+    inUse: InUse?,
+    compact: Boolean,
+    onOpenEditor: () -> Unit,
+    onApply: () -> Unit
+) {
+    val accent = LocalAetherAccent.current
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp)) {
+        val badgeText = when {
+            item.kind == WallpaperKind.VIDEO -> "LOOPING VIDEO"
+            item.kind == WallpaperKind.ANIMATED_IMAGE -> "ANIMATED IMAGE"
+            item.kind == WallpaperKind.PHOTO -> "LIVING PHOTO"
+            !item.builtIn -> "CUSTOM REMIX"
+            else -> item.shaderKind.tierLabel
+        }
+        val badgeTone: ColorProducer = when {
+            item.kind == WallpaperKind.VIDEO -> ColorProducer { AetherColors.Cyan }
+            item.kind != WallpaperKind.SHADER -> ColorProducer { AetherColors.Violet }
+            item.shaderKind.tierLabel == "DEEP FIELD" ||
+                item.shaderKind.tierLabel == "VOYAGE EDITION" -> ColorProducer { accent.primary }
+            item.shaderKind.tierLabel == "CABINET OF WONDERS" -> ColorProducer { AetherColors.Violet }
+            item.shaderKind.isComplexShowcase -> ColorProducer { AetherColors.Champagne }
+            else -> ColorProducer { AetherColors.Violet }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .tintedGlass(Pill, fillAlpha = 0.14f, rimAlpha = 0.42f, tint = badgeTone)
+                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Canvas(Modifier.size(width = 12.dp, height = 2.5.dp)) {
+                    drawRoundRect(badgeTone(), cornerRadius = CornerRadius(size.height / 2f))
+                }
+                TintedText(
+                    text = badgeText,
+                    color = badgeTone,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.25.sp
+                )
+            }
+            if (inUse != null) StatusBadge(text = inUse.label, toneColor = inUse.tone, glow = true)
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Text(
+            text = item.title,
+            color = Color.White,
+            fontSize = if (compact) 28.sp else 34.sp,
+            lineHeight = if (compact) 31.sp else 38.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-1.0).sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = item.subtitle.ifEmpty { "Tap anywhere on the canvas to ripple" },
+            color = CaptionColor,
+            fontSize = if (compact) 13.sp else 14.sp,
+            lineHeight = if (compact) 17.sp else 19.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlowingPrimaryButton(
+                text = "Preview & Tune",
+                icon = AetherIconKind.SLIDERS,
+                onClick = onOpenEditor,
+                modifier = Modifier.weight(1f)
+            )
+            val tone = inUse?.tone ?: AetherColors.TextPrimary
+            Row(
+                modifier = Modifier
+                    .height(52.dp)
+                    .tactilePress(onClick = onApply)
+                    .glass(
+                        radius = 19.dp,
+                        rim = {
+                            val rim = if (inUse != null) tone.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.26f)
+                            SolidColor(rim)
+                        }
+                    ) {
+                        if (inUse != null) Brush.linearGradient(
+                            listOf(tone.copy(alpha = 0.24f), tone.copy(alpha = 0.12f))
+                        ) else Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))
+                        )
+                    }
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (inUse != null) AetherIcon(kind = AetherIconKind.CHECK, tint = tone, size = 16.dp)
+                Text(
+                    text = inUse?.shortLabel ?: "Apply",
+                    color = tone,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckHeader(count: Int, onBrowseAll: () -> Unit) {
+    val accent = LocalAetherAccent.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Collection",
+                color = AetherColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp
+            )
+            TintedText(
+                text = count.toString(),
+                color = { accent.primary },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                tabular = true,
+                modifier = Modifier
+                    .tintedGlass(Pill, fillAlpha = 0.14f, rimAlpha = 0.32f) { accent.primary }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .tactilePress(onClick = onBrowseAll)
+                .glass(Pill, rim = {
+                    val rim = accent.primary.copy(alpha = 0.34f)
+                    SolidColor(rim)
+                }) { SolidColor(Color.White.copy(alpha = 0.08f)) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AetherIcon(AetherIconKind.GRID, { accent.primary }, 13.dp)
+            TintedText(
+                text = "Browse all",
+                color = { accent.primary },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun Vault(
+    wallpapers: List<WallpaperConfig>,
+    selectedId: String,
+    inUse: (WallpaperConfig) -> InUse?,
+    onPick: (WallpaperConfig) -> Unit,
+    onClose: () -> Unit
+) {
+    val accent = LocalAetherAccent.current
+    var activeFilter by remember { mutableStateOf(VaultFilter.ALL) }
+    val filters = remember(wallpapers) {
+        if (wallpapers.any { !it.builtIn }) VaultFilter.entries else VaultFilter.entries - VaultFilter.CUSTOM
+    }
+    val items = remember(wallpapers, activeFilter) {
+        wallpapers.filter { matchesVaultFilter(it, activeFilter) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .blockTouches()
+            .background(AetherColors.Obsidian)
+            .drawBehind {
+                // Soft ambient top glow in the colours of the active wallpaper
+                val middle = Offset(size.width / 2f, 110.dp.toPx())
+                val reach = 280.dp.toPx()
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(
+                            accent.primary.copy(alpha = 0.16f),
+                            accent.secondary.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = middle,
+                        radius = reach
+                    ),
+                    size = Size(size.width, middle.y + reach)
+                )
+            }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "All Wallpapers",
+                    color = AetherColors.TextPrimary,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp
+                )
+                Text(
+                    text = "${items.size} live designs ready for your screen",
+                    color = AetherColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            Text(
+                text = "Done",
+                color = AetherColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .tactilePress(onClick = onClose)
+                    .glass(Pill, rim = {
+                        Brush.horizontalGradient(
+                            listOf(Color.White.copy(alpha = 0.28f), accent.primary.copy(alpha = 0.35f))
+                        )
+                    }) { SolidColor(Color.White.copy(alpha = 0.11f)) }
+                    .padding(horizontal = 18.dp, vertical = 9.dp)
+            )
+        }
+
+        // Instant Category Filter Pills
+        val filterState = rememberLazyListState()
+        Box(Modifier.padding(bottom = 12.dp)) {
+            LazyRow(
+                state = filterState,
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().scrollFade(filterState, Orientation.Horizontal, 40.dp)
+            ) {
+                items(filters, key = { it.name }) { filter ->
+                    FilterPill(filter.label, filter == activeFilter) { activeFilter = filter }
+                }
+            }
+            MoreHint(filterState, Orientation.Horizontal, Modifier.padding(end = 10.dp))
+        }
+
+        // Without this the grid stays on the card it showed last, wherever the new list puts it.
+        val gridState = rememberLazyGridState()
+        LaunchedEffect(activeFilter) { gridState.scrollToItem(0) }
+        Box(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(end = 5.dp)
+                    .scrollBar(gridState, top = 6.dp, bottom = 12.dp)
+                    .padding(start = 5.dp)
+            ) {
+                gridItems(items, key = { it.id }, contentType = { "card" }) { item ->
+                    WallpaperGridCard(
+                        item = item,
+                        selected = item.id == selectedId,
+                        inUse = inUse(item),
+                        onClick = { onPick(item) },
+                        modifier = Modifier.animateItem(placementSpec = AetherMotion.spatialGlide())
+                    )
+                }
+            }
+            MoreHint(
+                gridState, Orientation.Vertical, Modifier.padding(bottom = 14.dp),
+                label = "More wallpapers", onlyAtStart = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val accent = LocalAetherAccent.current
+    val on = animateFloatAsState(if (selected) 1f else 0f, label = "filterPill")
+    TintedText(
+        text = label,
+        color = { mix(AetherColors.TextSecondary, Color.White, on.value) },
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        modifier = Modifier
+            .semantics { this.selected = selected }
+            .tactilePress(pressedScale = 0.94f, onClick = onClick)
+            .glass(Pill, rim = {
+                val rim = mix(
+                    Color.White.copy(alpha = 0.12f), accent.primary.copy(alpha = 0.65f), on.value
+                )
+                SolidColor(rim)
+            }) {
+                val fill = mix(
+                    Color.White.copy(alpha = 0.07f), accent.primary.copy(alpha = 0.22f), on.value
+                )
+                SolidColor(fill)
+            }
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    )
+}
+
+/** Rim of a card that crosses over to the colours of its palette as it becomes the selected one. */
+private fun Modifier.cardRim(radius: Dp, colors: List<Color>, quietTop: Float, on: () -> Float) = drawWithCache {
+    val chosen = Brush.linearGradient(colors)
+    val quiet = Brush.linearGradient(listOf(Color.White.copy(alpha = quietTop), Color.White.copy(alpha = 0.065f)))
+    onDrawWithContent {
+        drawContent()
+        val part = on().coerceIn(0f, 1f)
+        val line = lerp(1f, 2f, part).dp.toPx()
+        val at = Offset(line / 2f, line / 2f)
+        val inner = Size(size.width - line, size.height - line)
+        val corner = CornerRadius(radius.toPx() - line / 2f)
+        val stroke = Stroke(line)
+        if (part < 1f) drawRoundRect(quiet, at, inner, corner, alpha = 1f - part, style = stroke)
+        if (part > 0f) drawRoundRect(chosen, at, inner, corner, alpha = part, style = stroke)
     }
 }
 
@@ -759,54 +732,32 @@ fun GalleryScreen(
 private fun WallpaperGridCard(
     item: WallpaperConfig,
     selected: Boolean,
-    isHome: Boolean,
-    isLock: Boolean,
+    inUse: InUse?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = PalettePreset.byId(item.paletteId)
-    val shape = RoundedCornerShape(24.dp)
+    val palette = remember(item.paletteId) { PalettePreset.byId(item.paletteId) }
+    val rim = remember(palette) {
+        listOf(Color(palette.primaryHex), Color(palette.secondaryHex), Color(palette.accentHex))
+    }
+    val on = animateFloatAsState(if (selected) 1f else 0f, label = "gridCard")
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(0.68f)
             .semantics { this.selected = selected }
             .tactilePress(pressedScale = 0.965f, onClick = onClick)
-            .clip(shape)
-            .border(
-                BorderStroke(
-                    if (selected) 2.dp else 1.dp,
-                    if (selected) {
-                        Brush.linearGradient(
-                            listOf(
-                                Color(palette.primaryHex),
-                                Color(palette.secondaryHex),
-                                Color(palette.accentHex)
-                            )
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.06f))
-                        )
-                    }
-                ),
-                shape
-            )
+            .cardRim(24.dp, rim, quietTop = 0.20f) { on.value }
+            .clip(RoundedCornerShape(24.dp))
     ) {
         WallpaperThumbImage(config = item, modifier = Modifier.fillMaxSize())
 
-        if (isHome || isLock) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-            ) {
-                when {
-                    isHome && isLock -> StatusBadge(text = "Both", toneColor = AetherColors.Mint)
-                    isHome -> StatusBadge(text = "Home", toneColor = AetherColors.Cyan)
-                    else -> StatusBadge(text = "Lock", toneColor = AetherColors.Violet)
-                }
-            }
+        if (inUse != null) {
+            StatusBadge(
+                text = inUse.shortLabel,
+                toneColor = inUse.tone,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+            )
         } else if (item.kind == WallpaperKind.SHADER && item.shaderKind.isComplexShowcase) {
             val pillLabel = when {
                 item.shaderKind == ShaderKind.AETHER_SANCTUARY -> "Flagship"
@@ -822,25 +773,20 @@ private fun WallpaperGridCard(
                 "Atelier" -> Color(0xFFFFD59E)
                 else -> AetherColors.Champagne
             }
-            Box(
+            Text(
+                text = pillLabel,
+                color = pillTint,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color(0xB5050710))
-                    .border(1.dp, pillTint.copy(alpha = 0.48f), RoundedCornerShape(99.dp))
+                    .glass(Pill, fill = Color(0xB5050710), rim = pillTint.copy(alpha = 0.48f))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = pillLabel,
-                    color = pillTint,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.4.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            )
         }
 
         Column(
@@ -869,11 +815,7 @@ private fun WallpaperGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(7.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(palette.primaryHex)))
-                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(palette.secondaryHex)))
-                Box(Modifier.size(7.dp).clip(CircleShape).background(Color(palette.accentHex)))
-            }
+            PaletteDots(palette, dot = 7.dp, gap = 4.dp)
         }
     }
 }
@@ -882,106 +824,68 @@ private fun WallpaperGridCard(
 private fun WallpaperCarouselCard(
     item: WallpaperConfig,
     selected: Boolean,
-    isHome: Boolean,
-    isLock: Boolean,
+    inUse: InUse?,
     onClick: () -> Unit
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.0f else 0.93f,
+    val palette = remember(item.paletteId) { PalettePreset.byId(item.paletteId) }
+    val rim = remember(palette) {
+        listOf(Color(palette.primaryHex), Color.White.copy(alpha = 0.72f), Color(palette.secondaryHex))
+    }
+    val on = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
         animationSpec = AetherMotion.spatialSnap(),
-        label = "cardScale"
+        label = "carouselCard"
     )
-    val liftY by animateDpAsState(
-        targetValue = if (selected) (-3).dp else 2.dp,
-        animationSpec = AetherMotion.spatialSnap(),
-        label = "cardLift"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (selected) 2.dp else 1.dp,
-        label = "cardBorder"
-    )
-    val palette = PalettePreset.byId(item.paletteId)
-    val shape = RoundedCornerShape(23.dp)
 
     Box(
         modifier = Modifier
             .width(114.dp)
             .fillMaxHeight()
-            .offset(y = liftY)
             .semantics { this.selected = selected }
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (selected) 1f else 0.88f
+                val size = lerp(0.93f, 1f, on.value)
+                scaleX = size
+                scaleY = size
+                translationY = lerp(2f, -3f, on.value).dp.toPx()
             }
             .tactilePress(pressedScale = 0.95f, onClick = onClick)
-            .clip(shape)
-            .border(
-                BorderStroke(
-                    borderWidth,
-                    if (selected) {
-                        Brush.linearGradient(
-                            listOf(
-                                Color(palette.primaryHex),
-                                Color.White.copy(alpha = 0.72f),
-                                Color(palette.secondaryHex)
-                            )
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.07f))
-                        )
-                    }
-                ),
-                shape
-            )
+            .cardRim(23.dp, rim, quietTop = 0.18f) { on.value }
+            .clip(RoundedCornerShape(23.dp))
+            .drawWithCache {
+                onDrawWithContent {
+                    drawContent()
+                    // A thin veil in the colour of the deck looks like transparency and needs no extra layer.
+                    drawRect(DeckColor.copy(alpha = 0.12f * (1f - on.value.coerceIn(0f, 1f))))
+                }
+            }
     ) {
         WallpaperThumbImage(config = item, modifier = Modifier.fillMaxSize())
 
-        if (isHome || isLock) {
-            val tagText = when {
-                isHome && isLock -> "Both"
-                isHome -> "Home"
-                else -> "Lock"
-            }
-            val tagColor = when {
-                isHome && isLock -> AetherColors.Mint
-                isHome -> AetherColors.Cyan
-                else -> AetherColors.Violet
-            }
-            Box(
+        if (inUse != null) {
+            Text(
+                text = inUse.shortLabel,
+                color = inUse.tone,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(7.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color(0xC805060C))
-                    .border(1.dp, tagColor.copy(alpha = 0.68f), RoundedCornerShape(99.dp))
+                    .glass(Pill, fill = Color(0xC805060C), rim = inUse.tone.copy(alpha = 0.68f))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = tagText,
-                    color = tagColor,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            )
         } else if (item.kind != WallpaperKind.SHADER) {
-            Box(
+            AetherIcon(
+                kind = if (item.kind == WallpaperKind.VIDEO) AetherIconKind.VIDEO else AetherIconKind.PHOTO,
+                tint = Color.White,
+                size = 11.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(7.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xA605060C))
+                    .glass(Pill, fill = Color(0xA605060C))
                     .padding(5.dp)
-            ) {
-                AetherIcon(
-                    kind = if (item.kind == WallpaperKind.VIDEO) AetherIconKind.VIDEO else AetherIconKind.PHOTO,
-                    tint = Color.White,
-                    size = 11.dp
-                )
-            }
+            )
         }
 
         Column(
@@ -1001,11 +905,7 @@ private fun WallpaperCarouselCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(3.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(palette.primaryHex)))
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(palette.secondaryHex)))
-                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(palette.accentHex)))
-            }
+            PaletteDots(palette, dot = 6.dp, gap = 3.dp)
         }
     }
 }
@@ -1028,12 +928,10 @@ private fun AddWallpaperCard(onClick: () -> Unit) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent.primary.copy(alpha = 0.16f))
-                    .border(1.dp, accent.primary.copy(alpha = 0.48f), CircleShape),
+                    .tintedGlass(Pill, fillAlpha = 0.16f, rimAlpha = 0.48f) { accent.primary },
                 contentAlignment = Alignment.Center
             ) {
-                AetherIcon(kind = AetherIconKind.PLUS, tint = accent.primary, size = 18.dp)
+                AetherIcon(kind = AetherIconKind.PLUS, tint = { accent.primary }, size = 18.dp)
             }
             Spacer(Modifier.height(10.dp))
             Text(

@@ -10,7 +10,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +63,7 @@ fun ApplyTargetSheet(
     onDismiss: () -> Unit
 ) {
     val accent = LocalAetherAccent.current
+    val scroll = rememberScrollState()
     var sheetShown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { sheetShown = true }
 
@@ -68,7 +72,7 @@ fun ApplyTargetSheet(
             .fillMaxSize()
             .background(Color(0xB803040A))
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = null,
                 indication = null,
                 onClick = onDismiss
             ),
@@ -84,19 +88,22 @@ fun ApplyTargetSheet(
             GlassCard(
                 cornerRadius = 32.dp,
                 elevated = true,
-                borderBrush = Brush.linearGradient(
-                    listOf(
-                        accent.primary.copy(alpha = 0.55f),
-                        Color.White.copy(alpha = 0.22f),
-                        accent.secondary.copy(alpha = 0.42f)
+                rim = {
+                    Brush.linearGradient(
+                        listOf(
+                            accent.primary.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.22f),
+                            accent.secondary.copy(alpha = 0.42f)
+                        )
                     )
-                ),
+                },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 14.dp)
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = null,
                         indication = null,
                         onClick = {}
                     )
@@ -104,6 +111,9 @@ fun ApplyTargetSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .scrollBar(scroll, top = 28.dp, bottom = 28.dp)
+                        .scrollFade(scroll, Orientation.Vertical)
+                        .verticalScroll(scroll)
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -113,8 +123,7 @@ fun ApplyTargetSheet(
                             .align(Alignment.CenterHorizontally)
                             .width(38.dp)
                             .height(4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f))
+                            .glass(Pill, fill = Color.White.copy(alpha = 0.22f))
                     )
 
                     Spacer(Modifier.height(2.dp))
@@ -132,9 +141,9 @@ fun ApplyTargetSheet(
                                 .border(1.dp, Color.White.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
+                            TintedText(
                                 text = "APPLY DESIGN",
-                                color = accent.primary,
+                                color = { accent.primary },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.3.sp
@@ -194,9 +203,7 @@ fun ApplyTargetSheet(
                             .fillMaxWidth()
                             .height(44.dp)
                             .tactilePress(onClick = onDismiss)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(15.dp)),
+                            .glass(15.dp, fill = Color.White.copy(alpha = 0.08f), rim = Color.White.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -221,24 +228,18 @@ private fun ApplyOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .tactilePress(onClick = onClick)
-            .clip(shape)
-            .background(
-                if (selected) {
-                    Brush.horizontalGradient(listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.09f)))
-                } else {
-                    Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.04f)))
-                }
-            )
-            .border(
-                1.dp,
-                if (selected) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.11f),
-                shape
-            )
+            .glass(18.dp, rim = {
+                SolidColor(if (selected) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.11f))
+            }) {
+                Brush.horizontalGradient(
+                    if (selected) listOf(accent.copy(alpha = 0.22f), accent.copy(alpha = 0.09f))
+                    else listOf(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.04f))
+                )
+            }
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -246,9 +247,7 @@ private fun ApplyOptionRow(
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.18f))
-                .border(1.dp, accent.copy(alpha = 0.48f), CircleShape),
+                .glass(Pill, fill = accent.copy(alpha = 0.18f), rim = accent.copy(alpha = 0.48f)),
             contentAlignment = Alignment.Center
         ) {
             AetherIcon(kind = icon, tint = accent, size = 18.dp)
@@ -272,8 +271,7 @@ private fun ApplyOptionRow(
             Box(
                 modifier = Modifier
                     .size(26.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.20f)),
+                    .glass(Pill, fill = accent.copy(alpha = 0.20f)),
                 contentAlignment = Alignment.Center
             ) {
                 AetherIcon(kind = AetherIconKind.CHECK, tint = accent, size = 15.dp)

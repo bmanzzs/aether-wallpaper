@@ -2,7 +2,6 @@ package com.aether.livewall.ui.theme
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
@@ -10,8 +9,11 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -70,17 +72,26 @@ object AetherMotion {
 }
 
 /**
- * Adaptive chrome colors smoothly morphed from the currently selected wallpaper's palette
- * so glass rims, glow halos, buttons, and dock beacons breathe with the active live world.
+ * Colours of the app's chrome, taken from the palette of the selected wallpaper. They glide to their new
+ * values over half a second.
+ *
+ * Read them while drawing, in a draw modifier or a ColorProducer, and not while composing. A new wallpaper then
+ * redraws the chrome without rebuilding a single screen.
  */
-@Immutable
-data class AetherAccentState(
-    val primary: Color = AetherColors.Cyan,
-    val secondary: Color = AetherColors.Violet,
-    val highlight: Color = AetherColors.Champagne
-)
+@Stable
+class AetherAccent(primary: State<Color>, secondary: State<Color>, highlight: State<Color>) {
+    val primary by primary
+    val secondary by secondary
+    val highlight by highlight
+}
 
-val LocalAetherAccent = staticCompositionLocalOf { AetherAccentState() }
+val LocalAetherAccent = staticCompositionLocalOf {
+    AetherAccent(
+        mutableStateOf(AetherColors.Cyan),
+        mutableStateOf(AetherColors.Violet),
+        mutableStateOf(AetherColors.Champagne)
+    )
+}
 
 private fun liftForUi(raw: Color, fallback: Color): Color {
     // Keep UI chrome luminous and legible even when a wallpaper uses a deep jewel palette.
@@ -98,34 +109,23 @@ fun ProvideAetherAccent(
     palette: PalettePreset,
     content: @Composable () -> Unit
 ) {
-    val targetPrimary = liftForUi(Color(palette.primaryHex), AetherColors.Cyan)
-    val targetSecondary = liftForUi(Color(palette.secondaryHex), AetherColors.Violet)
-    val targetHighlight = liftForUi(Color(palette.accentHex), AetherColors.Champagne)
-
-    val primary by animateColorAsState(
-        targetValue = targetPrimary,
+    val primary = animateColorAsState(
+        targetValue = liftForUi(Color(palette.primaryHex), AetherColors.Cyan),
         animationSpec = AetherMotion.colorMorph(),
         label = "accentPrimary"
     )
-    val secondary by animateColorAsState(
-        targetValue = targetSecondary,
+    val secondary = animateColorAsState(
+        targetValue = liftForUi(Color(palette.secondaryHex), AetherColors.Violet),
         animationSpec = AetherMotion.colorMorph(),
         label = "accentSecondary"
     )
-    val highlight by animateColorAsState(
-        targetValue = targetHighlight,
+    val highlight = animateColorAsState(
+        targetValue = liftForUi(Color(palette.accentHex), AetherColors.Champagne),
         animationSpec = AetherMotion.colorMorph(),
         label = "accentHighlight"
     )
-
-    CompositionLocalProvider(
-        LocalAetherAccent provides AetherAccentState(
-            primary = primary,
-            secondary = secondary,
-            highlight = highlight
-        ),
-        content = content
-    )
+    val accent = remember { AetherAccent(primary, secondary, highlight) }
+    CompositionLocalProvider(LocalAetherAccent provides accent, content = content)
 }
 
 private val DarkScheme = darkColorScheme(

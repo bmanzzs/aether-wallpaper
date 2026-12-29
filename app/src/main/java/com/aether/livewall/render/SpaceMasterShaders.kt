@@ -2,10 +2,10 @@ package com.aether.livewall.render
 
 /**
  * Second-generation sci-fi space shaders for OpenGL ES 3.0:
- * 1. Carina Cliffs: multi-plane fractal star-forming nebula cliffs, overhanging dust spire,
- *    detached Bok globules, analytical gradient ionization rims, volumetric rays & 6-point JWST stars.
+ * 1. Carina Cliffs: star-forming nebula cliffs and a leaning dust pillar lit by a young star
+ *    cluster, with mist rising from their edges, light shafts & 6-point JWST stars.
  * 2. Sovereign Rift: ray-traced brutalist megastructure canyon
- *    flythrough with beveled armor hulls, micro-window decks, crimson plasma conduits, and shuttles.
+ *    flythrough with armor hulls, lit window decks, crimson plasma conduits, and shuttles.
  *
  * Each shader builds on [AetherShaders.COMMON_HEADER] so every palette, X/Y offset, zoom,
  * parallax, ripple, intensity, dim, and vignette control works uniformly.
@@ -13,72 +13,26 @@ package com.aether.livewall.render
 object SpaceMasterShaders {
 
     private val SPACE_HELPERS = """
-        const float PI = 3.14159265;
         const float TAU = 6.28318530;
 
-        mat2 rot2(float a) {
-            float c = cos(a);
-            float s = sin(a);
-            return mat2(c, -s, s, c);
+        // A star of radius size at distance d2 (squared). It never gets thinner than a pixel, only fainter.
+        float starShape(float d2, float size, float pixel) {
+            float wide = max(size, 0.75 * pixel);
+            float x = d2 / (wide * wide);
+            return (exp(-x) + 0.10 / (1.0 + x * 0.25) * max(1.0 - x * 0.006, 0.0)) * size * size / (wide * wide);
         }
 
-        float gauss(float x) {
-            return exp(-x * x);
-        }
-
-        float hash11(float p) {
-            p = fract(p * 0.1031);
-            p *= p + 33.33;
-            p *= p + p;
-            return fract(p);
-        }
-
-        float hash31(vec3 p3) {
-            p3 = fract(p3 * 0.1031);
-            p3 += dot(p3, p3.zyx + 31.32);
-            return fract((p3.x + p3.y) * p3.z);
-        }
-
-        float noise3(vec3 p) {
-            vec3 i = floor(p);
-            vec3 f = fract(p);
-            vec3 u = f * f * (3.0 - 2.0 * f);
-            float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-            float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-            float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-            float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-            float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-            float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-            float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-            float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-            float nx00 = mix(n000, n100, u.x);
-            float nx10 = mix(n010, n110, u.x);
-            float nx01 = mix(n001, n101, u.x);
-            float nx11 = mix(n011, n111, u.x);
-            return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
-        }
-
-        float portraitBias() {
-            return smoothstep(1.0, 2.0, uResolution.y / max(uResolution.x, 1.0));
-        }
-
-        // Crisp multi-temperature star layer with natural blackbody color variety.
-        vec3 spaceStarLayer(vec2 uv, float density, float t, float seed, float threshold) {
-            vec2 q = uv * density;
-            vec2 id = floor(q) + seed;
-            vec2 gv = fract(q) - 0.5;
-            float n = hash21(id);
-            if (n < threshold) return vec3(0.0);
-            vec2 off = (vec2(hash21(id + 5.7), hash21(id + 13.3)) - 0.5) * 0.72;
-            float d = length(gv - off);
-            float tw = 0.65 + 0.35 * sin(t * (1.2 + fract(n * 23.0) * 2.4) + n * 51.0);
-            float mag = smoothstep(threshold, 1.0, n);
-            float sharpness = mix(58.0, 24.0, mag);
-            float core = exp(-d * sharpness) * (0.38 + 1.05 * mag) * tw;
-            float temp = fract(n * 37.0);
-            vec3 tint = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.96, 0.88), smoothstep(0.15, 0.65, temp));
-            tint = mix(tint, vec3(1.0, 0.78, 0.58), smoothstep(0.72, 0.98, temp));
-            return tint * core;
+        // Far stars, at most one per cell.
+        vec3 farStars(vec2 q, float cells, float keep, float pixel) {
+            q *= cells;
+            vec2 cell = floor(q);
+            vec4 r = cellRandom(cell);
+            if (r.x > keep) return vec3(0.0);
+            vec2 d = (q - cell - 0.5 - 0.6 * (r.yz - 0.5)) / cells;
+            float mag = 1.0 - r.x / keep;
+            float glint = 0.75 + 0.25 * sin(uTime * (1.3 + 2.2 * r.y) + 47.0 * r.z);
+            vec3 tint = mix(vec3(0.70, 0.86, 1.0), vec3(1.0, 0.82, 0.62), r.w);
+            return tint * (0.12 + 1.5 * mag * mag * mag) * glint * starShape(dot(d, d), 0.0009 + 0.0011 * mag, pixel);
         }
     """.trimIndent()
 
@@ -87,565 +41,744 @@ object SpaceMasterShaders {
 
     /**
      * 1. Carina Cliffs: Sculpted Star-Forming Nebula Spires
-     * Asymmetric sweeping cosmic dust cliffs + eroded central-left nebula pillar + detached dark
-     * Bok globules backlit by an upper-right O-type supergiant cluster with razor-crisp fractal
-     * photo-evaporative rims, internal lacy filaments, volumetric rays, and 6-point JWST stars.
+     * A leaning pillar of dust and a cliff behind it, worn away by the light of a young star cluster:
+     * lit folds, mist rising from the edges, soft light shafts and 6-point JWST stars.
+     * The gas of both cliffs is worked out once and kept in a map; the sky is soft and drawn small.
      */
-    val CARINA_CLIFFS_FRAG = compose("""
-        float nebulaFbm5(vec2 p) {
-            float v = 0.0;
-            float a = 0.50;
-            mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
-            for (int i = 0; i < 5; i++) {
-                v += a * noise(p);
-                p = m * p * 2.05 + vec2(11.3, 27.9);
-                a *= 0.50;
-            }
-            return v;
+    internal val CARINA_CLIFFS_MAP = SceneMaps.map(1024, 1024, clampV = true, body = """
+        // The gas of both cliffs in the coordinates of the scene. Red and green = near cliffs, blue and alpha = far ones:
+        // how much light the gas sends to the eye (as a square root), and how deep inside its edge a point lies.
+        // Repeats every 2 units sideways.
+        const vec2 STAR = vec2(0.14, 0.54);
+        const int NEAR = 0;
+        const int FAR = 1;
+
+        float wave(vec2 q, float cells, float seed) {
+            return tileNoise(q * cells, vec2(2.0 * cells, 64.0), seed);
         }
 
-        // Sharp billowy ridged-turbulence for JWST-style cauliflower gas sculpture.
-        float nebulaBillow(vec2 p) {
+        float bell(float x) {
+            return exp(-x * x);
+        }
+
+        // Billows with soft creases between them, about 0 to 1
+        float billow(vec2 q, float cells, int octaves, float gain, float seed) {
             float v = 0.0;
-            float a = 0.52;
-            mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+            float a = 1.0;
+            float sum = 0.0;
+            for (int i = 0; i < octaves; i++) {
+                float n = wave(q, cells, seed + float(i) * 7.0) * 1.9;
+                v += a * (sqrt(n * n + 0.012) - 0.06);
+                sum += a;
+                a *= gain;
+                cells *= 2.0;
+                q += vec2(0.137, 0.271);
+            }
+            return v / sum;
+        }
+
+        // Upper edge of the near cliffs, the far ones and the ranges of hills in front of them
+        float outline(float x, float y, int range) {
+            float tilt = x * (1.0 - smoothstep(0.62, 1.0, abs(x)));
+            if (range == NEAR) {
+                float lean = x + 0.14 - 0.13 * clamp(y + 0.15, -0.4, 0.8);
+                lean *= lean < 0.0 ? 4.2 : 6.5;
+                return -0.16 - 0.26 * tilt + 0.14 * bell((x - 0.38) * 3.6) + 0.34 * bell((x - 0.35 + 0.06 * y) * 4.6)
+                    + 0.62 * exp(-1.25 * abs(lean) * sqrt(abs(lean) + 0.02));
+            }
+            if (range == FAR) return -0.02 + 0.40 * tilt + 0.16 * bell((x - 0.30) * 4.5) + 0.20 * bell((x - 0.08) * 6.8);
+            float k = float(range) - 2.0;
+            return -0.24 - 0.21 * k + (0.13 - 0.02 * k) * sin(PI * (x * (1.0 + mod(k, 2.0)) + 0.55 + k * 0.62));
+        }
+
+        // x = depth inside the edge, y = height of the surface toward the eye
+        vec2 cliffs(vec2 q, float seed, int range) {
+            vec2 bend = vec2(wave(q, 3.0, seed), wave(q + 0.4, 3.0, seed + 3.0));
+            float large = billow(q + 0.09 * bend, 4.0, 3, 0.5, seed + 20.0);
+            vec2 r = q + 0.06 * bend + vec2(0.06, -0.05) * large;
+            float folds = billow(r, 10.0, 5, 0.62, seed + 40.0);
+            float top = outline(q.x, q.y, range);
+            float steep = (outline(q.x + 0.01, q.y, range) - top) / 0.01;
+            float depth = (top - q.y) / sqrt(1.0 + steep * steep * bell((top - q.y) * 4.0));
+            depth += bend.x * 0.06 + (large - 0.35) * 0.14 + (folds - 0.35) * 0.12;
+            if (range == NEAR) {
+                float globule = 0.062 - length((q - vec2(-0.005, 0.355)) * vec2(1.0, 1.35)) + (folds - 0.35) * 0.09;
+                float speck = 0.034 - length((q - vec2(0.14, 0.21)) * vec2(1.3, 1.0)) + (folds - 0.35) * 0.06;
+                depth = max(depth, max(globule, speck));
+            }
+            float height = 0.09 * (1.0 - exp(-max(depth, 0.0) * 9.0)) + 0.15 * large + 0.10 * folds;
+            return vec2(depth, height);
+        }
+
+        // x = light, y = depth inside the edge
+        vec2 lit(vec2 q, float seed, int range) {
+            vec2 toStar = STAR - q;
+            toStar /= max(length(toStar), 0.05);
+            vec2 here = cliffs(q, seed, range);
+            if (here.x < -0.04) return vec2(0.0, here.x);
+            float d = max(here.x, 0.0);
+            float fine = (here.y - cliffs(q + toStar * 0.007, seed, range).y) / 0.007;
+            float broad = (here.y - cliffs(q + toStar * 0.035, seed, range).y) / 0.035;
+            float large = (here.y - cliffs(q + toStar * 0.110, seed, range).y) / 0.110;
+            float slope = 0.24 * fine + 0.42 * broad + 0.85 * large;
+            float facing = 0.5 + 0.5 * slope / sqrt(1.0 + slope * slope);
+            // Light sinks into the gas near its edge, and creases stay dark.
+            float glow = 0.13 + 0.87 * exp(-d * 4.2);
+            float light = glow * (0.10 + 1.05 * facing * facing) * (0.30 + 1.3 * here.y / 0.3);
+            light += exp(-d * 45.0) * 0.30 * facing;
+            return vec2(light * 0.8, here.x);
+        }
+
+        void main() {
+            vec2 q = vec2(vUv.x * 2.0 - 1.0, vUv.y * 1.85 - 1.25);
+            vec2 a = lit(q, 69.0, NEAR);
+            vec2 b = lit(q, 73.0, FAR);
+            // Ranges of lower hills in front, each darker than the one behind it, with mist between them
             for (int i = 0; i < 4; i++) {
-                float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
-                v += a * n * n;
-                p = m * p * 2.12 + vec2(17.7, 9.3);
-                a *= 0.48;
+                float k = float(i);
+                vec2 hill = lit(q, 115.0 + 60.0 * k, i + 2);
+                float inFront = smoothstep(-0.010, 0.035, hill.y);
+                float strength = 0.55 / (1.0 + 0.9 * k);
+                a.x += 0.07 * strength * exp(min(hill.y, 0.0) * 9.0);
+                a.x = mix(a.x, hill.x * strength, inFront * smoothstep(0.0, 0.12, a.y));
             }
-            return v;
+            // The depth keeps its finest steps at the edge.
+            vec2 depth = 0.5 + 0.5 * vec2(a.y, b.y) / (0.05 + abs(vec2(a.y, b.y)));
+            fragColor = vec4(sqrt(clamp(a.x, 0.0, 1.0)), depth.x, sqrt(clamp(b.x, 0.0, 1.0)), depth.y);
+        }
+    """)
+
+    internal val CARINA_CLIFFS_SOFT = SoftLayer(2, compose("""
+        in vec2 vScene;
+
+        // The sky behind the cliffs: glowing gas around the star cluster and shafts of light from it
+        void main() {
+            float t = uTime * 0.55;
+            vec2 p = vScene + uParallax * 0.0034;
+            vec2 d = p - vec2(0.14, 0.54);
+            float dist = length(d);
+            vec2 dir = d / max(dist, 0.01);
+            float close = exp(-dist * 1.85);
+            float wide = exp(-dist * 0.95);
+
+            vec4 gas = fbm4x4(p * 2.7 + vec2(t * 0.018, -t * 0.012));
+            vec4 veil = fbm4x4(p * vec2(4.6, 5.4) + (gas.xy - 0.47) * 2.4 - vec2(0.0, t * 0.025));
+            float wisps = 1.0 - abs(veil.x * 2.0 - 0.94) * 2.2;
+            wisps = max(wisps, 0.0) * wisps;
+
+            vec3 col = uBg * 0.42;
+            col += uPrimary * (0.30 * close + 0.36 * gas.z * gas.z * wide + 0.30 * wisps * veil.y * close);
+            col += mix(uPrimary, uAccent, 0.48) * smoothstep(0.42, 0.78, veil.z) * close * 0.16;
+            col += uSecondary * smoothstep(0.45, 0.80, gas.w) * wide * 0.10;
+
+            // Shafts: noise around the star instead of over an angle, so it closes without a seam
+            float shaft = 0.6 * noise(dir * 5.2 + vec2(0.030, 0.021) * t) + 0.4 * noise(dir * 13.0 + 40.0 - vec2(0.027, 0.038) * t);
+            shaft = smoothstep(0.35, 0.95, shaft);
+            col += mix(uPrimary, uAccent, 0.50) * shaft * shaft * exp(-dist * 1.35) * smoothstep(0.0, 0.16, dist) * 0.55;
+            fragColor = vec4(col, 1.0);
+        }
+    """))
+
+    val CARINA_CLIFFS_VERT = AetherShaders.vertex("""
+        out vec2 vScene;        // place in the scene, short edge = 1
+        flat out vec2 vPixel;   // size of a pixel there, and the level of the map that fits it
+
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            float shortEdge = max(min(uResolution.x, uResolution.y), 1.0);
+            float zoom = max(uZoom, 0.35);
+            float portrait = smoothstep(1.0, 2.0, uResolution.y / max(uResolution.x, 1.0));
+            vScene = ((vUv - 0.5) * uResolution / shortEdge - uOffset) / zoom - vec2(0.0, mix(0.04, 0.14, portrait));
+            float pixel = 1.0 / (shortEdge * zoom);
+            vPixel = vec2(pixel, max(log2(pixel * 512.0), 0.0));
+        }
+    """)
+
+    val CARINA_CLIFFS_FRAG = compose("""
+        uniform highp sampler2D uBake;
+        uniform mediump sampler2D uSoft;
+        in vec2 vScene;
+        flat in vec2 vPixel;
+
+        // A bright star the way the Webb telescope shows it: six long needles and a short crossing pair
+        vec3 webbStar(vec2 d, float size, float phase, vec3 tint) {
+            float r2 = dot(d, d) / (size * size);
+            if (r2 > 9.0) return vec3(0.0);
+            const vec4 AX = vec4(0.9872, 0.6315, -0.3557, -0.1593);
+            const vec4 AY = vec4(-0.1593, 0.7754, 0.9346, -0.9872);
+            vec4 along = abs(d.x * AX + d.y * AY) / (size * vec4(3.0, 3.0, 3.0, 0.9));
+            vec4 across = abs(d.y * AX - d.x * AY);
+            along = max(1.0 - along, 0.0);
+            float wide = max(size * 0.012, vPixel.x * 0.9);
+            vec4 needle = max(1.0 - across / (wide * (1.0 + along * along)), 0.0);
+            float needles = dot(needle, along * along * along) * min(size * 0.012 / wide, 1.0);
+            float r = sqrt(r2);
+            float core = exp(-r * 30.0) * 2.4 + exp(-r * 6.5) * 0.42;
+            float glint = 0.92 + 0.08 * sin(uTime * 2.2 + phase);
+            return (vec3(1.0, 0.99, 0.97) * core + mix(vec3(1.0, 0.99, 0.96), tint, min(r * 0.45, 1.0)) * needles * 0.9) * glint;
         }
 
-        // Far receding cosmic dust wall arching high on the right side of the ionized cavity.
-        float farCliffField(vec2 q, float t) {
-            vec2 flow = vec2(t * 0.014, -t * 0.018);
-            float diagShelf = -0.06 + 0.44 * q.x + 0.16 * gauss((q.x - 0.30) * 4.5);
-            float crag = 0.22 * gauss((q.x - 0.08) * 6.8);
-            // Noise raises the shelf by at most 0.21. Above this bound even
-            // the far mist is below its existing cutoff, so skip all octaves.
-            if (diagShelf + crag - q.y < -0.54) return -1.0;
-            float w1 = nebulaFbm5(q * 3.0 + flow + vec2(3.1, 7.4));
-            float w2 = nebulaBillow(q * 6.8 + vec2(w1 * 1.35, -w1 * 0.95) - flow * 0.8);
-            float micro = noise(q * 24.0 + vec2(w2 * 2.2, -t * 0.035));
-            float h = diagShelf + crag + (w1 - 0.5) * 0.24 + (w2 - 0.48) * 0.16 + (micro - 0.5) * 0.04;
-            return h - q.y;
+        // Light and depth of a cliff at a place of the scene. depth: 0 = edge, 1 = deep inside, -1 = far outside
+        vec2 gasAt(vec4 map, bool isNear) {
+            return isNear ? vec2(map.r * map.r, map.g * 2.0 - 1.0) : vec2(map.b * map.b, map.a * 2.0 - 1.0);
         }
 
-        // Hero foreground sculpted cosmic cliff + bold leaning Pillar of Creation spire + Bok globules.
-        float heroCliffField(vec2 q, float t) {
-            vec2 flow = vec2(-t * 0.012, -t * 0.018);
-            // Sweeping diagonal lower-left cliff bank climbing toward a dramatic leaning spire
-            float baseBank = -0.16 - 0.26 * q.x + 0.14 * gauss((q.x - 0.38) * 3.6);
-            // Leaning towering eroded nebula pillar reaching boldly toward the upper star cluster
-            float leanX = q.x + 0.20 - 0.13 * clamp(q.y + 0.15, -0.4, 0.8);
-            float pillar = 0.64 * gauss(leanX * 5.2) * smoothstep(-0.35, 0.15, q.y + 0.45);
-            // Secondary overhanging crag on mid-right for rich canyon depth
-            float rightCrag = 0.34 * gauss((q.x - 0.35 + 0.06 * q.y) * 4.6);
-
-            // Include the noise envelope and evaporation band around both the
-            // main bank and the two detached globules before rejecting empty sky.
-            vec2 b1 = (q - vec2(-0.02, 0.36)) * vec2(1.15, 1.55);
-            vec2 b2 = (q - vec2(0.14, 0.21)) * vec2(1.4, 1.1);
-            float bank = baseBank + pillar + rightCrag;
-            if (bank - q.y < -0.40 && dot(b1,b1) > 0.09 && dot(b2,b2) > 0.075) return -1.0;
-            if (bank - q.y > 1.10) return bank - q.y;
-
-            // Multi-scale domain-warped cauliflower cloud sculpting
-            float w1 = nebulaFbm5(q * 3.4 + flow + vec2(14.2, 5.1));
-            float w2 = nebulaBillow(q * 7.8 + vec2(w1 * 1.45, -w1 * 1.10) + flow * 0.6);
-            float w3 = nebulaBillow(q * 16.5 - vec2(w2 * 1.2, t * 0.03));
-            float h = bank
-                + (w1 - 0.5) * 0.20 + (w2 - 0.5) * 0.135 + (w3 - 0.5) * 0.048;
-            float dCliff = h - q.y;
-
-            // Two detached floating dark Bok globules (tiny sunlit dust islands off the spire tip)
-            float dBok1 = 0.068 + (w2 - 0.5) * 0.045 - length(b1);
-            float dBok2 = 0.046 + (w3 - 0.5) * 0.032 - length(b2);
-
-            return max(dCliff, max(dBok1, dBok2));
-        }
-
-        // Razor-sharp 6-point JWST hexagonal diffraction optics with delicate spectral fringe.
-        vec3 jwstStar(vec2 p, vec2 pos, float scale, float t, float phase, vec3 tint) {
-            vec2 d = (p - pos) / max(scale, 0.005);
-            float r = length(d);
-            if (r > 3.8) return vec3(0.0);
-            float tw = 0.90 + 0.10 * sin(t * 2.2 + phase);
-            float core = exp(-r * 34.0) * 2.4 + exp(-r * 8.5) * 0.38;
-            vec2 d1 = rot2(0.16) * d;
-            vec2 d2 = rot2(0.16 + PI / 3.0) * d;
-            vec2 d3 = rot2(0.16 + 2.0 * PI / 3.0) * d;
-            float s1 = exp(-abs(d1.y) * 92.0) * exp(-abs(d1.x) * 1.35);
-            float s2 = exp(-abs(d2.y) * 92.0) * exp(-abs(d2.x) * 1.35);
-            float s3 = exp(-abs(d3.y) * 92.0) * exp(-abs(d3.x) * 1.35);
-            float spikes = (s1 + s2 + s3) * 0.72;
-            // Secondary subtle vertical/horizontal flare glint
-            vec3 specTint = mix(vec3(1.0, 0.99, 0.96), tint, clamp(r * 0.55, 0.0, 1.0));
-            return (vec3(1.0, 0.99, 0.97) * core + specTint * spikes) * tw;
+        // Dust from its dark to its bright side
+        vec3 dust(float light) {
+            vec3 deep = uSecondary * mix(vec3(1.0), uSecondary, 0.6);
+            vec3 col = uBg * 0.30 + deep * light * 1.30;
+            col = mix(col, mix(uSecondary, uAccent, 0.52) * light * 1.15, smoothstep(0.06, 0.55, light));
+            return mix(col, mix(uSecondary, uAccent, 0.88) * light * 1.15, smoothstep(0.50, 1.0, light));
         }
 
         void main() {
             float t = uTime * 0.55;
             vec2 pBase = toCentered(vUv);
             vec2 par = uParallax * 0.12;
-            vec2 p = pBase - vec2(0.0, mix(0.04, 0.14, portraitBias()));
+            vec2 toStar = vec2(0.14, 0.54) - vScene;
+            float close = exp(-length(toStar) * 1.85);
 
-            vec2 starCluster = vec2(0.14, 0.54) - par * 0.045;
-            vec2 toStar = starCluster - p;
-            float distStar = length(toStar);
-            vec2 lightDir = toStar / max(distStar, 0.001);
+            // The gas swells slowly: the map is read through a warp that drifts.
+            vec2 q = vScene + par * 0.135;
+            vec4 swell = noise4(q * 2.3 - vec2(0.035, 0.050) * t);
+            vec4 grain = noise4(q * mat2(29.0, 17.0, -17.0, 29.0));
+            vec2 at = q + (swell.xy - 0.5) * 0.035 + (grain.xy - 0.5) * 0.0035;
+            vec2 near = gasAt(textureLod(uBake, vec2(at.x * 0.5 + 0.5, (at.y + 1.25) / 1.85), vPixel.y), true);
+            float soft = 0.02 + vPixel.x * 14.0;
+            float cover = smoothstep(-soft, soft, near.y + (grain.z - 0.5) * 0.05);
 
-            // 1. Deep interstellar sapphire-black void & ionized H-II emission cavity
-            vec2 skyP = p + par * 0.028;
-            float cavityGlow = exp(-distStar * 1.85);
-            float wideGlow = exp(-distStar * 0.95);
-            vec3 col = uBg * 0.42;
-            // The pillar is opaque inside its narrow antialiasing band. Resolve its
-            // coverage first so the entire sky and back ridge can sleep underneath.
-            vec2 qNear = p + par * 0.135;
-            float dNear = heroCliffField(qNear, t);
-            if (dNear < 0.006) {
-                float skyFil1 = nebulaFbm5(skyP * 3.6 + vec2(t * 0.018, -t * 0.012));
-                float skyFil2 = nebulaBillow(skyP * 7.2 - vec2(skyFil1 * 1.1, t * 0.025));
+            vec3 col = vec3(0.0);
+            if (cover < 1.0) {
+                col = texture(uSoft, vUv).rgb;
+                vec2 sky = vScene + par * 0.028;
+                vec3 stars = farStars(sky, 13.0, 0.25, vPixel.x) * 1.2 + farStars(sky + vec2(0.31, -0.19), 24.0, 0.17, vPixel.x) * 0.9
+                    + farStars(sky - vec2(0.17, 0.29), 42.0, 0.12, vPixel.x) * 0.6;
+                col += stars;
 
-                // Rich deep-space contrast: dark outer zenith corners, glowing turquoise cavity around the cluster
-                col += uPrimary * (0.26 * cavityGlow + 0.14 * skyFil1 * wideGlow + 0.16 * skyFil2 * cavityGlow);
-                col += mix(uPrimary, uAccent, 0.48) * pow(skyFil2, 1.8) * cavityGlow * 0.22;
-                col += uSecondary * smoothstep(0.45, 0.88, skyFil1) * wideGlow * 0.10;
+                vec2 qf = vScene + par * 0.072;
+                vec2 fat = qf + (swell.zw - 0.5) * 0.030 + (grain.yz - 0.5) * 0.0035;
+                vec2 far = gasAt(textureLod(uBake, vec2(fat.x * 0.5 + 0.5, (fat.y + 1.25) / 1.85), vPixel.y), false);
+                float farCover = smoothstep(-soft, soft, far.y);
+                vec3 haze = mix(uPrimary, uAccent, 0.25) * (0.05 + 0.20 * close);
+                col = mix(col, dust(far.x * far.x * (1.0 + 0.7 * grain.w)) * 0.80 + haze, farCover * 0.94);
 
-                // Delicate crepuscular light shafts streaming down from the O-star nursery
-                float ang = atan(p.y - starCluster.y, p.x - starCluster.x);
-                float rayN = noise(vec2(ang * 8.5 + 1.4, distStar * 1.2 - t * 0.055)) * 0.65
-                    + noise(vec2(ang * 19.0 - 3.2, distStar * 2.1 - t * 0.085)) * 0.35;
-                float rays = pow(clamp(rayN, 0.0, 1.0), 2.8) * exp(-distStar * 1.35);
-                col += mix(uPrimary, uAccent, 0.50) * rays * 0.44;
-
-                // Crisp dense deep-space starfield behind the cliffs
-                col += spaceStarLayer(skyP, 13.0, uTime, 1.7, 0.75) * 1.05;
-                col += spaceStarLayer(skyP + vec2(0.31, -0.19), 24.0, uTime * 0.8, 19.3, 0.83) * 0.72;
-                col += spaceStarLayer(skyP - vec2(0.17, 0.29), 42.0, uTime * 0.6, 53.7, 0.89) * 0.42;
-
-                // 2. Far backlit cosmic cliff ridge with wispy cyan evaporation mist
-                vec2 qFar = p + par * 0.072;
-                float dFar = farCliffField(qFar, t);
-                float farMist = exp(-abs(dFar + 0.042) * 20.0) * smoothstep(0.05, -0.015, dFar);
-                if (farMist > 0.004) {
-                    float mw = nebulaBillow(qFar * 11.0 - lightDir * t * 0.32);
-                    col += mix(uPrimary, uAccent, 0.30) * farMist * (0.35 + 0.95 * mw) * 0.36;
-                }
-                if (dFar > -0.015) {
-                    float maskFar = smoothstep(-0.010, 0.008, dFar);
-                    float dFarLit = farCliffField(qFar + lightDir * 0.015, t);
-                    float rimFar = clamp((dFar - dFarLit) * 26.0, 0.0, 1.3);
-                    float edgeFar = exp(-max(dFar, 0.0) * 58.0);
-                    float sssFar = exp(-max(dFar, 0.0) * 9.0);
-                    float lacy = nebulaBillow(qFar * 11.5 + vec2(t * 0.012, -t * 0.016));
-                    float darkLane = smoothstep(0.35, 0.75, nebulaFbm5(qFar * 14.0 + vec2(2.3, 8.1)));
-
-                    vec3 farCore = mix(uBg * 0.30, uSecondary * 0.16, lacy * (1.0 - 0.55 * darkLane));
-                    vec3 farGlow = mix(uSecondary * 1.05, uAccent * 0.82, rimFar * 0.5) * sssFar * (0.38 + 0.85 * lacy);
-                    vec3 farRim = mix(uAccent, vec3(1.0, 0.98, 0.92), 0.62) * edgeFar * (0.35 + 1.35 * rimFar) * (0.55 + 0.85 * cavityGlow);
-                    col = mix(col, farCore + farGlow * 0.72 + farRim * 0.95, maskFar * 0.96);
-                }
+                // Gas boiling off the edges, lit from behind
+                float steam = noise(vec2(q.x * 11.0 + swell.x * 3.0, q.y * 6.0 - t * 0.30)) * 0.65 + 0.35 * noise(vec2(q.x * 23.0, q.y * 11.0 - t * 0.45) + swell.zw * 4.0);
+                float farMist = 1.0 + min(far.y, 0.0);
+                float nearMist = 1.0 + min(near.y, 0.0);
+                col += mix(uPrimary, uAccent, 0.38) * steam * (farMist * farMist * (1.0 - farCover) * 0.22 + nearMist * nearMist * 0.95) * (0.35 + close);
             }
 
-            // 3. Foreground sculpted hero cosmic pillar, diagonal cliff & Bok globules
-            // Photo-evaporative ionized gas streamers peeling off the backlit spire edges
-            float evapBand = exp(-abs(dNear + 0.022) * 32.0) * smoothstep(0.03, -0.012, dNear);
-            if (evapBand > 0.004) {
-                float evCurl = nebulaBillow(qNear * 16.0 - lightDir * t * 0.45 + vec2(4.1, 7.9));
-                col += mix(uPrimary, vec3(0.92, 0.99, 1.0), 0.52) * evapBand * (0.35 + 1.05 * evCurl) * 0.58;
+            if (cover > 0.0) {
+                vec4 fine = noise4(at * mat2(71.0, 53.0, -53.0, 71.0) + grain.xy * 1.6);
+                vec3 gas = dust(near.x * (0.55 + 0.42 * grain.w + 0.55 * fine.r) + 0.010);
+                // Light shines through the thin edge.
+                float edge = 1.0 - max(near.y, 0.0);
+                edge *= edge;
+                gas += mix(mix(uPrimary, uAccent, 0.75), vec3(1.0), 0.25) * edge * edge * edge * (0.10 + 0.75 * close) * (0.5 + fine.g);
+                // Newborn stars glow through the dust.
+                vec2 k1 = q - vec2(-0.14, 0.34);
+                vec2 k2 = q - vec2(0.32, 0.09);
+                gas += mix(uSecondary, uAccent, 0.7) * (0.30 * exp(-dot(k1, k1) * 130.0) + 0.24 * exp(-dot(k2, k2) * 90.0));
+                col = mix(col, gas, cover);
             }
 
-            if (dNear > -0.012) {
-                float maskNear = smoothstep(-0.006, 0.006, dNear);
-                // The two directional samples contribute only through decaying rim
-                // terms. Deep in the bank their strongest weight is below 0.006.
-                float slopeLit = 0.0;
-                float ridgeRelief = 0.0;
-                if (dNear < 0.72) {
-                    float dLit = heroCliffField(qNear + lightDir * 0.013, t);
-                    float dSide = heroCliffField(qNear + vec2(-lightDir.y, lightDir.x) * 0.013, t);
-                    slopeLit = clamp((dNear - dLit) * 34.0, 0.0, 1.6);
-                    ridgeRelief = clamp(abs(dNear - dSide) * 26.0, 0.0, 1.2);
-                }
+            vec2 starP = vScene + par * 0.05;
+            col += webbStar(starP - vec2(0.14, 0.54), 0.115, 0.4, uPrimary) * 1.15;
+            col += webbStar(starP - vec2(-0.24, 0.72), 0.072, 2.1, uAccent) * 0.92;
+            col += webbStar(starP - vec2(0.33, 0.41), 0.058, 4.3, uPrimary) * 0.82;
+            col += webbStar(starP - vec2(-0.02, 0.82), 0.045, 5.4, uAccent) * 0.70;
+            col += webbStar(starP - vec2(-0.34, 0.44), 0.040, 1.2, uPrimary) * 0.60;
 
-                // Crisp internal dust-pillar filaments, dark molecular veins & backlit subsurface coral
-                float filA = nebulaBillow(qNear * 12.5 - vec2(t * 0.010, t * 0.014));
-                float filB = nebulaFbm5(qNear * 22.0 + vec2(filA * 1.4, -t * 0.02));
-                float darkDust = smoothstep(0.40, 0.80, filB);
-                float depthFade = exp(-max(dNear, 0.0) * 7.2);
-                float razorRim = exp(-max(dNear, 0.0) * 78.0);
-                float subRim = exp(-max(dNear, 0.0) * 24.0);
+            // Lit dust drifting up in front
+            col += mix(uPrimary, uAccent, 0.5) * farStars(vScene + par * 0.20 - vec2(0.0, t * 0.022), 6.8, 0.08, vPixel.x) * 0.5;
 
-                // Deep obsidian-crimson core with lacy lit dust tendrils inside
-                vec3 deepCore = mix(uBg * 0.18, uSecondary * 0.12, filA * (1.0 - 0.7 * darkDust));
-                // Warm copper-rose backlit cloud folds carved by slopeLit & ridgeRelief
-                vec3 warmLobes = mix(uSecondary * 1.15, mix(uSecondary, uAccent, 0.58), clamp(slopeLit * 0.55 + filA * 0.35, 0.0, 1.0))
-                    * depthFade * (0.28 + 0.85 * filA + 0.42 * ridgeRelief) * (1.0 - 0.45 * darkDust);
-                // Incandescent silver-gold razor ionization edge facing the O-stars
-                vec3 hotEdge = mix(uAccent, vec3(1.0, 0.98, 0.94), 0.70)
-                    * (razorRim * (0.45 + 1.55 * slopeLit) + subRim * 0.28 * slopeLit)
-                    * (0.55 + 0.95 * cavityGlow);
-                // Subtle cool cyan sky bounce on upward-facing shadowed curls
-                vec3 coolBounce = uPrimary * 0.24 * subRim * (0.25 + 0.75 * ridgeRelief) * (1.0 - slopeLit * 0.4);
-
-                // Embedded glowing Herbig-Haro protostar jets & amber newborn stars inside the pillar tips
-                vec2 knot1 = qNear - vec2(-0.14, 0.34);
-                vec2 knot2 = qNear - vec2(0.32, 0.09);
-                float jet = exp(-abs(knot1.x * 0.85 - knot1.y * 0.52) * 140.0) * exp(-length(knot1) * 14.0);
-                float p1 = exp(-length(knot1) * 28.0) * (0.82 + 0.18 * sin(uTime * 1.5 + 0.4));
-                float p2 = exp(-length(knot2) * 24.0) * (0.82 + 0.18 * sin(uTime * 1.2 + 2.5));
-                vec3 proto = mix(uAccent, vec3(1.0, 0.92, 0.74), 0.65) * (p1 * 0.85 + p2 * 0.65 + jet * 0.95);
-
-                vec3 nearCol = deepCore + warmLobes + hotEdge + coolBounce + proto;
-                col = mix(col, nearCol, maskNear);
-            }
-
-            // 4. Blazing O-type newborn supergiants with crisp 6-point JWST diffraction needles
-            vec2 starP = p + par * 0.05;
-            col += jwstStar(starP, vec2(0.14, 0.54), 0.115, uTime, 0.4, uPrimary) * 1.15;
-            col += jwstStar(starP, vec2(-0.24, 0.72), 0.072, uTime, 2.1, uAccent) * 0.92;
-            col += jwstStar(starP, vec2(0.33, 0.41), 0.058, uTime, 4.3, uPrimary) * 0.82;
-            col += jwstStar(starP, vec2(-0.02, 0.82), 0.045, uTime, 5.4, uAccent) * 0.70;
-            col += jwstStar(starP, vec2(-0.34, 0.44), 0.040, uTime, 1.2, uPrimary) * 0.60;
-
-            // Foreground sunlit micro-dust motes drifting slowly upward
-            col += mix(uPrimary, uAccent, 0.5) * spaceStarLayer(p + par * 0.20 + vec2(0.0, -t * 0.022), 6.8, uTime * 0.9, 41.0, 0.92) * 0.50;
-
-            // Chromatic touch shockwaves
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.90;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
     """)
 
     /**
      * 2. Sovereign Rift: Ray-traced 3D Brutalist Megastructure Canyon
-     * Analytic slab intersections along a deep-space corridor with local SDF probes for lighting,
-     * solid cantilevered armor ribs, overhead sky-bridges, recessed hangar bays, micro-window
-     * city walls, twin crimson plasma conduits along the trench floor, an off-center crisp
-     * shadowed world overhead, volumetric searchlights, and gliding courier shuttles.
+     * Flight down a trench between stepped armored monoliths with buttresses, docking balconies and
+     * sky-bridges, micro-window decks, twin crimson plasma conduits, searchlights, gliding shuttles and
+     * a cratered crescent moon. Every wall is an exact box hit whose edges are smoothed by their share of a pixel.
      */
+    internal val SOVEREIGN_RIFT_MAP = SceneMaps.map(1024, 1024, body = """
+        // Armor for the canyon, 1.6 units of wall per repeat. R: tone of the plates. G: slope upward, 0.5 is flat.
+        // A: lit windows. B holds something else: a picture of the moon, lit from the upper right.
+
+        vec3 rand3(vec3 cell, uint seed) {
+            return vec3(pcg3(uvec3(ivec3(cell) + 512) + seed * 1031u) >> 8u) * (1.0 / 16777216.0);
+        }
+
+        // Height of the plates in x, their tone in y. Squares split into smaller ones at random.
+        vec2 plates(vec2 uv) {
+            float cells = 4.0;
+            vec2 id = floor(uv * cells);
+            vec3 r = cellRand(id, vec2(cells), 3.0);
+            for (int i = 0; i < 3; i++) {
+                if (r.x > 0.62 - 0.12 * float(i)) break;
+                cells *= 2.0;
+                id = floor(uv * cells);
+                r = cellRand(id, vec2(cells), 5.0 + float(i));
+            }
+            vec2 f = fract(uv * cells);
+            vec2 e = min(f, 1.0 - f) / cells * 1024.0;      // texels to the edge
+            float edge = min(e.x, e.y);
+            float h = smoothstep(1.0, 4.0, edge) * (0.6 + 0.8 * r.y);
+            float tone = 0.55 + 0.45 * r.z;
+            // Vents, recessed hatches and bolts on some of them
+            float kind = fract(r.x * 37.0 + r.y * 11.0);
+            float inner = smoothstep(9.0, 11.0, edge);
+            if (kind < 0.20 && cells < 16.0) {
+                float slats = abs(fract(uv.y * 64.0) - 0.5) * 2.0;
+                h -= inner * smoothstep(0.35, 0.75, slats) * 0.9;
+                tone *= 1.0 - 0.55 * inner * smoothstep(0.35, 0.75, slats);
+            } else if (kind < 0.42) {
+                h -= inner * 0.8;
+                tone *= 1.0 - 0.22 * inner;
+            } else if (kind < 0.60) {
+                float d = length(vec2(e.x, e.y) - 12.0);
+                h += (1.0 - smoothstep(2.0, 4.0, d)) * 0.5;
+            }
+            return vec2(h, tone * (0.35 + 0.65 * smoothstep(0.5, 3.0, edge)));
+        }
+
+        float hullHeight(vec2 uv) {
+            return plates(uv).x + 0.10 * tileFbm(uv, vec2(32.0), 3, 0.6, 71.0);
+        }
+
+        // Lit windows: twelve columns, 24 rows in decks of three.
+        float windows(vec2 uv) {
+            vec2 grid = vec2(12.0, 24.0);
+            vec2 id = floor(uv * grid);
+            vec2 f = fract(uv * grid);
+            float deck = cellRand(floor(id / vec2(6.0, 3.0)), vec2(2.0, 8.0), 21.0).x;
+            vec3 r = cellRand(id, grid, 22.0);
+            if (deck < 0.46 || r.x < 0.62) return 0.0;
+            vec2 e = (0.5 - vec2(0.18, 0.28) - abs(f - 0.5)) * 1024.0 / grid;
+            float pane = smoothstep(-1.0, 1.5, min(e.x, e.y));
+            // Ceiling lights: brighter at the top of the pane
+            return pane * (0.45 + 0.55 * r.y) * (0.70 + 0.45 * f.y);
+        }
+
+        float cornerSlope(vec3 cell, vec3 g, vec3 f, uint seed) {
+            return dot(rand3(cell + g, seed) * 2.0 - 1.0, f - g);
+        }
+
+        float solidNoise(vec3 p, uint seed) {
+            vec3 i = floor(p);
+            vec3 f = p - i;
+            vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+            vec2 e = vec2(0.0, 1.0);
+            return mix(
+                mix(mix(cornerSlope(i, e.xxx, f, seed), cornerSlope(i, e.yxx, f, seed), u.x),
+                    mix(cornerSlope(i, e.xyx, f, seed), cornerSlope(i, e.yyx, f, seed), u.x), u.y),
+                mix(mix(cornerSlope(i, e.xxy, f, seed), cornerSlope(i, e.yxy, f, seed), u.x),
+                    mix(cornerSlope(i, e.xyy, f, seed), cornerSlope(i, e.yyy, f, seed), u.x), u.y), u.z);
+        }
+
+        // Bowls with raised rims, a few in every cell of space.
+        float craters(vec3 p, float scale, uint seed) {
+            p *= scale;
+            vec3 cell = floor(p);
+            float h = 0.0;
+            for (int i = 0; i < 27; i++) {
+                vec3 g = cell + vec3(float(i % 3), float((i / 3) % 3), float(i / 9)) - 1.0;
+                vec3 r = rand3(g, seed);
+                float size = 0.10 + 0.50 * r.x * r.y * r.y;
+                float d = length(p - g - r.zxy) / size;
+                if (d < 1.6) {
+                    float bowl = min(max(d * d, 0.30) - 1.0, 0.0) * 0.40;
+                    float rim = exp(-18.0 * (d - 1.0) * (d - 1.0)) * 0.16;
+                    h += size * (bowl + rim) * (1.0 - smoothstep(1.2, 1.6, d));
+                }
+            }
+            return h / scale;
+        }
+
+        float moonHeight(vec3 n) {
+            float h = 0.030 * solidNoise(n * 3.0, 51u) + 0.016 * solidNoise(n * 7.0, 52u) + 0.008 * solidNoise(n * 17.0, 53u)
+                + 0.004 * solidNoise(n * 41.0, 54u);
+            return h + 0.55 * craters(n, 2.6, 61u) + 0.55 * craters(n, 6.0, 62u) + 0.55 * craters(n, 14.0, 63u) + 0.5 * craters(n, 32.0, 64u);
+        }
+
+        float moon(vec2 p) {
+            float r2 = dot(p, p);
+            vec3 n = vec3(p, sqrt(max(1.0 - r2, 0.0)));
+            n = normalize(n);
+            vec3 side = normalize(vec3(n.z, 0.0, -n.x));
+            vec3 other = cross(n, side);
+            const float STEP = 0.004;
+            float h = moonHeight(n);
+            vec3 slope = side * (moonHeight(normalize(n + side * STEP)) - h) + other * (moonHeight(normalize(n + other * STEP)) - h);
+            vec3 facing = normalize(n - slope / STEP * 1.3);
+            const vec3 SUN = vec3(0.8099, 0.5542, -0.1918);
+            float lit = max(dot(facing, SUN), 0.0) * smoothstep(-0.10, 0.12, dot(n, SUN));
+            // Dark plains
+            float seas = smoothstep(-0.10, 0.25, solidNoise(n * 1.6, 81u) + 0.4 * solidNoise(n * 3.7, 82u));
+            return sqrt(clamp(lit * (1.0 - 0.45 * seas) * 1.15, 0.0, 1.0));
+        }
+
+        void main() {
+            vec2 p = plates(vUv);
+            float e = 1.5 / uResolution.y;
+            float slope = (hullHeight(vUv + vec2(0.0, e)) - hullHeight(vUv - vec2(0.0, e))) * 0.45;
+            // Grime runs down the walls.
+            float grime = 0.5 + 0.5 * tileFbm(vUv, vec2(24.0, 2.0), 4, 0.6, 31.0);
+            float stain = 0.5 + 0.5 * tileFbm(vUv, vec2(3.0), 5, 0.55, 32.0);
+            float tone = p.y * mix(0.72, 1.0, grime) * mix(0.70, 1.05, stain);
+            fragColor = vec4(tone, 0.5 + 0.5 * clamp(slope, -1.0, 1.0), moon((vUv * 2.0 - 1.0) / 0.96), min(windows(vUv), 1.0));
+        }
+    """)
+
+    val SOVEREIGN_RIFT_VERT = AetherShaders.vertex("""
+        out vec3 vRay;              // view ray, 1.34 long in the middle of the screen
+        out vec2 vView;             // screen position
+        flat out vec4 vEye;         // xyz = camera, w = size of a pixel at distance 1
+        flat out vec3 vRight;       // how much vRay changes from one pixel to the next
+        flat out vec3 vUp;
+        flat out vec4 vBeams;       // directions of the two searchlights
+        flat out vec4 vLeaving;     // where two courier shuttles are on screen
+        flat out vec4 vComing;      // and two more
+        flat out vec4 vShuttleZ;    // how far away each one is
+
+        vec2 shuttleAt(float k, float ahead, float t, vec3 eye, vec3 fwd, vec3 right, vec3 up) {
+            float lane = 0.52 * cos(k * 2.4 + 0.6) + 0.12 * sin(t * 0.45 + k * 2.1);
+            vec3 craft = vec3(lane - eye.x, -0.70 + 0.54 * k + 0.07 * cos(t * 0.6 + k) - eye.y, ahead);
+            return 1.34 * vec2(dot(craft, right), dot(craft, up)) / dot(craft, fwd);
+        }
+
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+
+            float shortEdge = max(min(uResolution.x, uResolution.y), 1.0);
+            float zoom = max(uZoom, 0.35);
+            float portrait = smoothstep(1.0, 2.0, uResolution.y / max(uResolution.x, 1.0));
+            vView = ((vUv - 0.5) * uResolution / shortEdge - uOffset) / zoom - vec2(0.0, mix(0.04, 0.17, portrait));
+
+            float t = uTime * 0.52;
+            vec2 par = uParallax * 0.14;
+            vec3 eye = vec3(par.x * 2.3 + 0.07 * sin(t * 0.35), 0.24 + par.y * 1.45 + 0.04 * cos(t * 0.28), t * 1.35);
+            vec3 fwd = normalize(vec3(-par.x * 1.05, -0.05 - par.y * 0.55, 4.3));
+            vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+            vec3 up = cross(fwd, right);
+            float pixel = 1.0 / (shortEdge * zoom);
+            vRay = fwd * 1.34 + right * vView.x + up * vView.y;
+            vEye = vec4(eye, pixel / 1.34);
+            vRight = right * pixel;
+            vUp = up * pixel;
+
+            float sway = sin(t * 0.36) * 0.22;
+            vBeams = vec4(cos(0.42 + sway), sin(0.42 + sway), cos(0.38 + sway * 0.7), -sin(0.38 + sway * 0.7));
+
+            // Two courier shuttles fly ahead of the camera, two come toward it.
+            const vec4 K = vec4(0.0, 1.0, 2.0, 3.0);
+            const vec4 WAY = vec4(1.0, 1.0, -1.0, -1.0);
+            vShuttleZ = mod(K * 6.9 + WAY * t * (2.6 + 0.9 * K) - eye.z, 26.0) + 3.4;
+            vLeaving = vec4(shuttleAt(0.0, vShuttleZ.x, t, eye, fwd, right, up), shuttleAt(1.0, vShuttleZ.y, t, eye, fwd, right, up));
+            vComing = vec4(shuttleAt(2.0, vShuttleZ.z, t, eye, fwd, right, up), shuttleAt(3.0, vShuttleZ.w, t, eye, fwd, right, up));
+        }
+    """)
+
     val SOVEREIGN_RIFT_FRAG = compose("""
-        const float CELL_SPAN = 3.2;
-        const float MISS = 35.0;
+        uniform highp sampler2D uBake;
+        in vec3 vRay;
+        in vec2 vView;
+        flat in vec4 vEye;
+        flat in vec3 vRight;
+        flat in vec3 vUp;
+        flat in vec4 vBeams;
+        flat in vec4 vLeaving;
+        flat in vec4 vComing;
+        flat in vec4 vShuttleZ;
 
-        // One set of dimensions for both exact ray/box hits and local bevel/AO probes.
-        float canyonBox(vec3 p, vec3 b, vec3 invRay, bool trace) {
-            if (trace) {
-                vec3 t0 = (-b - p) * invRay;
-                vec3 t1 = ( b - p) * invRay;
-                vec3 lo = min(t0, t1);
-                vec3 hi = max(t0, t1);
-                float enter = max(max(lo.x, lo.y), lo.z);
-                float leave = min(min(hi.x, hi.y), hi.z);
-                return enter >= 0.0 && enter <= leave ? enter : MISS;
-            }
-            vec3 q = abs(p) - b;
-            return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+        const float BAY = 3.2;
+        const float FARTHEST = 34.0;
+        const float DECK_Y = -2.24;
+
+        // A surface on the ray. cover = its share of the pixel, enters and leaves = where the ray crosses the planes
+        // of the box along each axis.
+        struct Hit {
+            float t;
+            float cover;
+            vec3 enters;
+            vec3 leaves;
+        };
+
+        Hit near;
+        float beyond;   // only what lies farther away than this counts
+        vec3 invRay;
+        vec3 perPixel;  // from a distance along an axis to pixels, at distance 1
+        vec3 sideways;  // how fast the ray moves along each axis
+
+        void hitBox(vec3 toCenter, vec3 halfSize) {
+            vec3 mid = toCenter * invRay;
+            vec3 reach = abs(invRay) * halfSize;
+            vec3 a = mid - reach;
+            vec3 b = mid + reach;
+            float enter = max(max(a.x, a.y), a.z);
+            float leave = min(min(b.x, b.y), b.z);
+            // A ray that misses by less than half a pixel still counts for the smoothing of the edge.
+            if (enter <= beyond || enter >= near.t || leave < enter * 0.98) return;
+            vec3 exits = 1.0 - step(vec3(leave * 1.00001), b);
+            float cover = min(0.5 + (leave - enter) * dot(exits, perPixel) / enter, 1.0);
+            if (cover > 0.0) near = Hit(enter, cover, a, b);
         }
 
-        // X is reflected onto the side being sampled. The camera is always inside the
-        // central aisle, so a forward ray can reach only one side's walls and trusses.
-        float mapCell(vec3 p, float cz, float side, vec3 invRay, bool trace) {
-            float lz = p.z - (cz + 0.5) * CELL_SPAN;
-            float ax = p.x;
-
-            float h1 = hash21(vec2(cz, side * 1.7 + 3.1));
-            float h2 = hash21(vec2(cz * 1.37 + 7.2, side * 2.9));
-            float h3 = hash21(vec2(cz * 0.73 - 4.1, side * 5.3));
-
-            // Stepped brutalist superstructure monolith block spanning this bay
-            float wallX = 1.48 + 0.30 * h1;
-            float upperSetback = 0.34 + 0.22 * h2;
-            float lowerSlab = canyonBox(vec3(ax - (wallX + 1.5), p.y + 0.65, lz), vec3(1.5, 1.85, CELL_SPAN * 0.5 + 0.02), invRay, trace);
-            float upperSlab = canyonBox(vec3(ax - (wallX + upperSetback + 1.5), p.y - 1.95, lz), vec3(1.5, 1.55, CELL_SPAN * 0.5 + 0.02), invRay, trace);
-            float dWall = min(lowerSlab, upperSlab);
-
-            // Protruding vertical armored buttress rib
-            float ribHalfZ = 0.28 + 0.30 * h3;
-            float ribDepth = 0.24 + 0.28 * h2;
-            float ribTop = 1.35 + 1.45 * h1;
-            float dRib = canyonBox(vec3(ax - (wallX - ribDepth * 0.48), p.y - (ribTop * 0.5 - 1.15), lz), vec3(ribDepth * 0.5, ribTop * 0.5 + 1.15, ribHalfZ), invRay, trace);
-
-            // Cantilevered docking balcony / armor fin
-            float ledgeY = -0.45 + 1.35 * h2;
-            float ledgeOut = 0.26 + 0.22 * h3;
-            float dLedge = canyonBox(vec3(ax - (wallX - ledgeOut * 0.42), p.y - ledgeY, lz - (h1 - 0.5) * 0.65), vec3(ledgeOut * 0.5, 0.11 + 0.06 * h1, 0.68 + 0.35 * h3), invRay, trace);
-
-            float d = min(dWall, min(dRib, dLedge));
-
-            // Monumental sky-bridge gantry spanning overhead every 3rd bay
+        // One bay of the canyon wall on the side the ray goes to. The ray is mirrored so that this side is at positive x.
+        void hitBay(vec3 ro, float cz, float side) {
+            vec4 r = cellRandom(vec2(cz, side));
+            float z = (cz + 0.5) * BAY - ro.z;
+            float wall = 1.48 + 0.30 * r.x;
+            float ribDepth = 0.24 + 0.28 * r.y;
+            float ribTop = 1.35 + 1.45 * r.x;
+            float ledgeOut = 0.26 + 0.22 * r.z;
+            hitBox(vec3(wall + 1.5 - ro.x, -0.65 - ro.y, z), vec3(1.5, 1.85, 1.62));
+            hitBox(vec3(wall - ribDepth * 0.48 - ro.x, ribTop * 0.5 - 1.15 - ro.y, z), vec3(ribDepth * 0.5, ribTop * 0.5 + 1.15, 0.28 + 0.30 * r.z));
+            hitBox(vec3(wall - ledgeOut * 0.42 - ro.x, 1.35 * r.y - 0.45 - ro.y, z + (r.x - 0.5) * 0.65),
+                vec3(ledgeOut * 0.5, 0.11 + 0.06 * r.x, 0.68 + 0.35 * r.z));
+            // The set back upper story and a sky-bridge over every third bay hide above the camera.
+            if (invRay.y < 0.0) return;
+            hitBox(vec3(wall + 1.84 + 0.22 * r.y - ro.x, 1.95 - ro.y, z), vec3(1.5, 1.55, 1.62));
             if (mod(cz, 3.0) < 0.5) {
-                float gantryY = 2.08 + 0.36 * hash11(cz * 0.31 + 1.9);
-                float dBridge = canyonBox(vec3(p.x, p.y - gantryY, lz), vec3(2.9, 0.16, 0.40), invRay, trace);
-                float dTruss = canyonBox(vec3(p.x - 0.66, p.y - (gantryY - 0.26), lz), vec3(0.09, 0.22, 0.16), invRay, trace);
-                d = min(d, min(dBridge, dTruss));
+                float bridge = 2.08 + 0.36 * cellRandom(vec2(cz, 7.0)).x;
+                hitBox(vec3(-ro.x, bridge - ro.y, z), vec3(2.9, 0.16, 0.40));
+                hitBox(vec3(0.66 - ro.x, bridge - 0.26 - ro.y, z), vec3(0.09, 0.22, 0.16));
             }
-            return d;
         }
 
-        // Clip to one deck rail in XY, then step over the 16 cm gap if necessary.
-        float railHit(vec3 ro, vec3 invRay, float x) {
-            vec2 t0 = (vec2(x - 0.14, -2.24) - ro.xy) * invRay.xy;
-            vec2 t1 = (vec2(x + 0.14, -1.92) - ro.xy) * invRay.xy;
-            float enter = max(min(t0.x, t1.x), t1.y);
-            float leave = min(max(t0.x, t1.x), t0.y);
-            if (enter > leave) return MISS;
-            float z = mod(ro.z + enter / invRay.z - 0.08, 1.6);
-            if (z > 1.44) enter += (1.6 - z) * invRay.z;
-            return enter <= leave ? enter : MISS;
+        // Conduit covers on the deck: a row of slabs with a gap every 1.6 units
+        void hitRail(vec3 ro, vec3 rd, float x) {
+            vec2 a = (vec2(x - 0.14, -1.92) - ro.xy) * invRay.xy;
+            vec2 b = (vec2(x + 0.14, DECK_Y) - ro.xy) * invRay.xy;
+            float enter = max(a.x, a.y);
+            if (enter > min(b.x, b.y) * 1.01 + 0.01) return;
+            float z = (floor((ro.z + rd.z * enter) / 1.6) + 0.5) * 1.6 - ro.z;
+            hitBox(vec3(x - ro.x, -2.08 - ro.y, z), vec3(0.14, 0.16, 0.72));
+            hitBox(vec3(x - ro.x, -2.08 - ro.y, z + 1.6), vec3(0.14, 0.16, 0.72));
         }
 
-        float traceCanyon(vec3 ro, vec3 rd) {
+        // The nearest surface beyond a distance
+        Hit trace(vec3 ro, vec3 rd, float from) {
             float side = rd.x >= 0.0 ? 1.0 : -1.0;
             ro.x *= side;
-            rd.x = max(abs(rd.x), 1e-6);
-            rd.y = abs(rd.y) < 1e-6 ? 1e-6 : rd.y;
-            vec3 invRay = 1.0 / rd;
-            float best = MISS;
+            rd.x = max(abs(rd.x), 1e-5);
+            rd.y = abs(rd.y) < 1e-5 ? 1e-5 : rd.y;
+            invRay = 1.0 / rd;
+            sideways = abs(rd);
+            perPixel = sideways * sqrt(max(1.0 - rd * rd, 0.0)) / vEye.w;
+            beyond = from;
+            near = Hit(1e3, 1.0, vec3(0.0), vec3(0.0));
             if (rd.y < 0.0) {
-                best = min(best, (-2.24 - ro.y) * invRay.y);
-                best = min(best, canyonBox(vec3(ro.x, ro.y + 2.14, 0.0), vec3(0.16, 0.10, 40.0), invRay, true));
-                best = min(best, railHit(ro, invRay, 0.42));
-                if (ro.x < -0.28) best = min(best, railHit(ro, invRay, -0.42));
+                float deck = (DECK_Y - ro.y) * invRay.y;
+                near = Hit(deck, 1.0, vec3(-1e3, deck, -1e3), vec3(1e4, 1e3, 1e4));
+                hitBox(vec3(-ro.x, -2.14 - ro.y, 20.0), vec3(0.16, 0.10, 40.0));
+                hitRail(ro, rd, 0.42);
+                if (ro.x < -0.28) hitRail(ro, rd, -0.42);
             }
 
-            // Skip the empty aisle. No buttress reaches inside X=0.97 and no
-            // cross-aisle truss hangs below Y=1.60. Keep the 2 cm slab overlap.
+            // Skip the empty aisle: nothing on the walls reaches inside x = 0.96, no bridge hangs below y = 1.59.
             float first = (0.96 - ro.x) * invRay.x;
-            float last = min(best, 34.0);
+            float last = FARTHEST;
             if (rd.y > 0.0) {
                 first = min(first, (1.59 - ro.y) * invRay.y);
                 last = min(last, (3.51 - ro.y) * invRay.y);
             }
-            if (first > last) return best;
-            float cz = floor((ro.z + rd.z * first - 0.021) / CELL_SPAN);
-            // The 34-unit far plane spans at most 12 bays including partial ends.
-            for (int i = 0; i < 12; ++i) {
-                best = min(best, mapCell(ro, cz, side, invRay, true));
+            float cz = floor((ro.z + rd.z * max(first, from) - 0.021) / BAY);
+            for (int i = 0; i < 12; i++) {
+                if ((cz * BAY - 0.021 - ro.z) * invRay.z > min(last, near.t)) break;
+                hitBay(ro, cz, side);
                 cz += 1.0;
-                if (cz * CELL_SPAN - 0.021 > ro.z + rd.z * min(last, best)) break;
             }
-            return best;
+            return near;
         }
 
-        // Evaluate only boxes close enough to affect a bevel or occlusion probe.
-        float mapCanyon(vec3 p, float reach) {
-            float cz = floor(p.z / CELL_SPAN);
-            float lz = p.z - (cz + 0.5) * CELL_SPAN;
-            float czNext = cz + (lz >= 0.0 ? 1.0 : -1.0);
+        vec3 shade(Hit h, vec3 rd, vec3 sky, float mist) {
+            vec3 pos = vEye.xyz + rd * h.t;
+            float side = pos.x >= 0.0 ? 1.0 : -1.0;
 
-            float side = p.x >= 0.0 ? 1.0 : -1.0;
-            p.x = abs(p.x);
-            float dArch = reach;
-            if (p.x + reach >= 0.96 || p.y + reach >= 1.59) {
-                dArch = mapCell(p, cz, side, vec3(0.0), false);
-                if (abs(lz) + reach >= CELL_SPAN * 0.5 - 0.021) {
-                    dArch = min(dArch, mapCell(p, czNext, side, vec3(0.0), false));
+            // The face the ray came through, blended with the next one where their edge crosses the pixel
+            vec3 axis = step(vec3(h.t), h.enters);
+            if (axis.y > 0.5) axis = vec3(0.0, 1.0, 0.0);
+            vec3 rest = h.enters - axis * 1e5;
+            float second = max(max(rest.x, rest.y), rest.z);
+            vec3 next = step(vec3(second), rest);
+            float share = min(0.5 + (h.t - second) * dot(next, perPixel) / h.t, 1.0);
+            vec3 n = normalize(mix(next, axis, share) * vec3(-sign(rd.x), -sign(rd.y), -1.0));
+            float leave = min(min(h.leaves.x, h.leaves.y), h.leaves.z);
+            float edge = min((leave - h.t) * dot(1.0 - step(vec3(leave * 1.00001), h.leaves), sideways), (h.t - second) * dot(next, sideways));
+
+            // Where the pixel lies on the armor, and how far the next pixels to the right and above lie from it
+            float s = h.t / length(vRay);
+            float facing = dot(axis, vRay);
+            facing = abs(facing) < 1e-4 ? 1e-4 : facing;
+            vec3 dx = s * (vRight - vRay * dot(axis, vRight) / facing);
+            vec3 dy = s * (vUp - vRay * dot(axis, vUp) / facing);
+            vec2 wall = axis.x > 0.5 ? pos.zy : (axis.y > 0.5 ? pos.zx : pos.xy);
+            vec2 wallDx = axis.x > 0.5 ? dx.zy : (axis.y > 0.5 ? dx.zx : dx.xy);
+            vec2 wallDy = axis.x > 0.5 ? dy.zy : (axis.y > 0.5 ? dy.zx : dy.xy);
+            vec2 tile = floor(wall / 1.6);
+            vec4 mixUp = cellRandom(tile + side * axis.x * 19.0 + axis.y * 71.0);
+            vec4 armor = textureGrad(uBake, wall / 1.6 + floor(mixUp.xy * 4.0) * 0.25, wallDx / 1.6, wallDy / 1.6);
+
+            float cz = floor(pos.z / BAY);
+            float lz = pos.z - (cz + 0.5) * BAY;
+            vec4 r = cellRandom(vec2(cz, side));
+            float ax = abs(pos.x);
+
+            // Corners and undersides get less light.
+            float wallX = 1.48 + 0.30 * r.x;
+            float open = 0.30 + 0.70 * smoothstep(0.0, 1.1, axis.y > 0.5 ? wallX - ax : pos.y - DECK_Y);
+            float ribGap = abs(lz) - (0.28 + 0.30 * r.z);
+            vec2 ledge = vec2(pos.y - (1.35 * r.y - 0.45), lz + (r.x - 0.5) * 0.65);
+            if (axis.x > 0.5 && ax > wallX - 0.02) {
+                open *= 1.0 - 0.55 * exp(-max(ribGap, 0.0) * 5.0) * smoothstep(0.0, 0.3, 1.35 + 1.45 * r.x - pos.y);
+                vec2 beside = max(abs(ledge) - vec2(0.11 + 0.06 * r.x, 0.68 + 0.35 * r.z), 0.0);
+                beside.x *= ledge.x < 0.0 ? 0.45 : 1.6;
+                open *= 1.0 - 0.60 * exp(-length(beside) * 5.5);
+            }
+
+            // Cold starlight from the upper right, metal edges, light scattered up from the chasm
+            const vec3 KEY = vec3(0.5103, 0.7960, -0.3266);
+            float key = max(dot(n, KEY) + (armor.g - 0.5) * 1.2, 0.0) * mix(0.45, 1.0, smoothstep(-2.0, 1.5, pos.y));
+            float gloss = max(dot(n, normalize(KEY - rd)), 0.0);
+            gloss *= gloss;
+            gloss *= gloss;
+            gloss *= gloss;
+            gloss = gloss * gloss * gloss * 0.9 * armor.r;
+            float graze = 1.0 - max(dot(n, -rd), 0.0);
+            graze = graze * graze * graze * 0.42;
+            float width = max(0.007, vEye.w * h.t);
+            float bevel = (1.0 - smoothstep(0.3 * width, 1.3 * width, edge)) * 0.007 / width;
+            float upBounce = max(-n.y, 0.0) * 0.28 + max(dot(n, vec3(0.0, -0.35, -0.92)), 0.0) * 0.18;
+
+            vec3 hull = mix(uBg * 0.80, uPrimary * 0.30, 0.38) * (0.25 + 1.15 * armor.r);
+            vec3 col = hull * (0.24 + 1.15 * key) * open
+                + mix(uPrimary, uAccent, 0.60) * ((gloss + graze * (0.35 + 0.9 * armor.r)) * open + bevel * (0.06 + 0.20 * max(n.y + 0.3, 0.0)))
+                + uPrimary * 0.20 * upBounce;
+
+            vec3 plasma = mix(uSecondary, uAccent, 0.24) * (1.39 + 0.46 * sin(pos.z * 0.95 - uTime * 1.768));
+            if (axis.x > 0.5) {
+                // Windows, one lit hangar slit in some bays, and a slow warning beacon
+                float far = exp(-h.t * 0.065);
+                if (armor.a > 0.004 && pos.y > -1.80 && pos.y < 2.25) {
+                    float warm = step(0.70, cellRandom(floor(wall * vec2(7.5, 15.0)) + 53.0).x);
+                    col += mix(uAccent, uPrimary, warm) * armor.a * far * 1.7;
+                }
+                if (r.w > 0.65) {
+                    float soft = 0.005 + vEye.w * h.t;
+                    float bay = (1.0 - smoothstep(0.045 - soft, 0.045 + soft, abs(pos.y - (r.w - 0.65) * 2.6 + 0.15)))
+                        * (1.0 - smoothstep(0.37 - soft, 0.37 + soft, abs(lz)));
+                    col += mix(uPrimary, uAccent, 0.65) * bay * (0.35 + 0.75 * smoothstep(0.1, 0.25, abs(fract(pos.z * 6.0) - 0.5))) * far;
+                }
+                float blink = smoothstep(0.55, 1.0, sin(uTime * 2.5 + r.z * TAU));
+                col += uSecondary * exp(-length(vec2(lz / BAY, pos.y - 1.18)) * 30.0) * blink * 1.25;
+
+                // Crimson plasma in the lower wall channel, and its glow on the armor around it
+                float gap = abs(pos.y + 1.18);
+                if (gap < 1.6) {
+                    float dash = 0.45 + 0.55 * smoothstep(0.15, 0.28, fract(pos.z * 0.625));
+                    col += plasma * exp(-gap * 28.0) * dash + uSecondary * exp(-gap * 2.8) * 0.22 * open * (0.6 + 0.7 * armor.r);
                 }
             }
-            if (p.y - reach > -1.92) return dArch;
 
-            // Smooth continuous lower chasm deck with recessed twin plasma conduit rails
-            float dFloor = p.y + 2.24;
-            float dRail = canyonBox(vec3(abs(p.x) - 0.42, p.y + 2.08, mod(p.z, 1.6) - 0.8), vec3(0.14, 0.16, 0.72), vec3(0.0), false);
-            float dCenterKeep = canyonBox(vec3(p.x, p.y + 2.14, 0.0), vec3(0.16, 0.10, 1e4), vec3(0.0), false);
-
-            return min(dArch, min(dFloor, min(dRail, dCenterKeep)));
-        }
-
-        vec3 calcCanyonNormal(vec3 p) {
-            const vec2 e = vec2(0.0045, -0.0045);
-            return normalize(
-                e.xyy * mapCanyon(p + e.xyy, 0.010) +
-                e.yyx * mapCanyon(p + e.yyx, 0.010) +
-                e.yxy * mapCanyon(p + e.yxy, 0.010) +
-                e.xxx * mapCanyon(p + e.xxx, 0.010)
-            );
-        }
-
-        // Gliding courier shuttles with razor-crisp engine wakes threading down the corridor.
-        vec3 shuttleLights(vec3 ro, vec3 rd, float maxT, float t) {
-            vec3 acc = vec3(0.0);
-            for (int i = 0; i < 4; i++) {
-                float fi = float(i);
-                float dirSign = (i < 2) ? 1.0 : -1.0;
-                float speed = 2.6 + 0.9 * fi;
-                float relZ = mod(fi * 6.9 + dirSign * t * speed - ro.z, 26.0) + 3.4;
-                if (relZ >= maxT) continue;
-                float sx = mix(-0.76, 0.76, hash11(fi * 11.3 + 2.1)) + 0.12 * sin(t * 0.45 + fi * 2.1);
-                float sy = -0.70 + 0.54 * fi + 0.07 * cos(t * 0.6 + fi);
-                vec3 sPos = vec3(sx, sy, ro.z + relZ);
-                vec3 toS = sPos - ro;
-                float proj = dot(toS, rd);
-                if (proj <= 0.5 || proj >= maxT) continue;
-                float dist = length(toS - rd * proj);
-                float sz = 0.020 + 0.0055 * proj;
-                float head = exp(-dist * dist / (sz * sz));
-                // Luminous contrail streak behind craft
-                vec3 tailPos = sPos - vec3(0.0, 0.0, dirSign * 0.65);
-                vec3 toT = tailPos - ro;
-                float projT = dot(toT, rd);
-                float distT = length(toT - rd * projT);
-                float wake = exp(-distT / (sz * 1.25)) * smoothstep(0.0, 1.0, projT / max(maxT, 1.0));
-                vec3 sCol = (dirSign > 0.0) ? mix(uSecondary, uAccent, 0.30) : mix(uPrimary, uAccent, 0.72);
-                acc += (vec3(1.0) * head * 1.25 + sCol * (head * 0.90 + wake * 0.24)) * exp(-proj * 0.055);
+            if (pos.y < -1.75) {
+                // The twin conduits along the deck
+                float gap = abs(ax - 0.28);
+                float low = 1.0 - smoothstep(-2.24, -1.75, pos.y);
+                col += plasma * exp(-gap * 28.0) * low * 1.1
+                    + uSecondary * exp(-gap * 3.2) * low * 0.28 * open * (0.6 + 0.7 * armor.r);
+                // The polished deck mirrors the bright end of the canyon.
+                col += mix(uPrimary, uAccent, 0.28) * max(n.y, 0.0) * mist * armor.r * 0.45;
             }
-            return acc;
+
+            // Mist, thicker toward the glowing end of the chasm
+            vec3 fog = mix(uBg * 0.75 + uPrimary * 0.16, mix(uPrimary, uAccent, 0.30) * 0.50, mist);
+            col = mix(col, fog, min(1.0 - exp(-h.t * h.t * 0.0020), 0.96));
+            return mix(col, sky, smoothstep(12.0, FARTHEST, h.t));
+        }
+
+        vec3 openSky(vec3 rd) {
+            vec3 sky = uBg * 0.45 + uPrimary * 0.12 * (1.0 - smoothstep(-0.15, 0.45, rd.y));
+            float pixel = vEye.w;
+            if (rd.y > 0.0) sky += (farStars(rd.xy, 24.0, 0.22, pixel) * 1.1 + farStars(rd.xy + 0.27, 42.0, 0.13, pixel) * 0.7) * smoothstep(0.0, 0.22, rd.y);
+
+            const float MOON = 0.155;
+            vec2 m = (rd.xy - vec2(0.07, 0.27) + uParallax * vec2(0.007, 0.0056)) / MOON;
+            float r = length(m);
+            if (r < 2.4) {
+                float sunward = smoothstep(-0.9, 0.8, dot(m, vec2(0.8, 0.6)));
+                float halo = exp(-max(r - 1.0, 0.0) * 5.0) * (1.0 - smoothstep(1.5, 2.4, r));
+                sky += mix(uPrimary, uAccent, 0.55) * halo * sunward * 0.34;
+                float disc = clamp((1.0 - r) * MOON / pixel + 0.5, 0.0, 1.0);
+                if (disc > 0.0) {
+                    float lit = textureLod(uBake, 0.5 + 0.48 * m, max(log2(pixel / MOON * 491.0), 0.0)).b;
+                    vec3 moon = uBg * 0.25 + mix(uPrimary, uAccent, 0.62) * lit * lit * 1.15;
+                    sky = mix(sky, moon, disc);
+                }
+            }
+            return sky;
+        }
+
+        // Soft beam of a searchlight that stands at the origin and points along dir
+        float searchlight(vec2 p, vec2 dir, float narrow, float fade) {
+            float along = dot(p, dir);
+            float across = dot(p, vec2(dir.y, -dir.x));
+            return exp(-abs(across) * narrow / max(0.35 + along, 0.25) - max(along, 0.0) * fade) * smoothstep(-0.2, 0.55, along);
+        }
+
+        // Courier shuttle at distance z: engine light, a soft halo and a thin trail, trailLength units long in space
+        vec3 shuttle(vec2 place, float z, float trailLength, float reach, vec3 tint) {
+            vec2 d = vView - place;
+            float size = 0.0030 + 0.018 / z;
+            if (z > reach || dot(d, d) > 0.04) return vec3(0.0);
+            vec2 vanishing = vec2(vRight.z, vUp.z) / vEye.w;
+            vec2 trail = (place - vanishing) * trailLength / (z - trailLength);
+            float k = clamp(dot(d, trail) / max(dot(trail, trail), 1e-8), 0.0, 1.0);
+            float gap = length(d - trail * k) / size;
+            if (gap > 5.0) return vec3(0.0);
+            float show = smoothstep(3.4, 6.0, z) * (1.0 - smoothstep(20.0, 28.0, z)) * (1.0 - gap * 0.2);
+            float r = length(d) / size;
+            return (vec3(1.6) * exp(-3.3 * r * r) + tint * (0.45 * exp(-1.3 * r) + 0.5 * exp(-gap * 4.0) * (1.0 - k))) * show;
         }
 
         void main() {
-            float t = uTime * 0.52;
             vec2 pBase = toCentered(vUv);
-            vec2 par = uParallax * 0.14;
-            vec2 uv = pBase - vec2(0.0, mix(0.04, 0.17, portraitBias()));
+            vec3 rd = normalize(vRay);
+            Hit front = trace(vEye.xyz, rd, 0.0);
 
-            vec3 ro = vec3(
-                par.x * 2.3 + 0.07 * sin(t * 0.35),
-                0.24 + par.y * 1.45 + 0.04 * cos(t * 0.28),
-                t * 1.35
-            );
-            vec3 lookAt = ro + vec3(-par.x * 1.05, -0.05 - par.y * 0.55, 4.3);
-            vec3 fwd = normalize(lookAt - ro);
-            vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
-            vec3 up = cross(fwd, right);
-            vec3 rd = normalize(fwd * 1.34 + right * uv.x + up * uv.y);
+            // Glowing mist at the end of the canyon
+            float mist = exp(-length(vec2(rd.x * 2.4, (rd.y + 0.06) * 2.2)) * 3.8);
+            float beacon = exp(-abs(rd.x) * 38.0) * smoothstep(-0.24, -0.02, rd.y) * (1.0 - smoothstep(-0.02, 0.14, rd.y));
+            vec3 glow = mix(uPrimary, uAccent, 0.28) * mist * 0.58 + mix(uSecondary, uAccent, 0.55) * beacon * 0.62;
 
-            // 1. Intersect the architecture directly, walking bays front to back.
-            float maxDist = 34.0;
-            float distTotal = traceCanyon(ro, rd);
-            bool hit = distTotal <= maxDist;
-            vec3 skyCol = uBg * 0.45;
-            if (!hit || distTotal > 12.0) {
-                // 2. Deep-space zenith sky & crisp high-contrast crescent moon looming beyond the monoliths
-                vec2 skyUv = vec2(atan(rd.x, max(rd.z, 0.01)), rd.y);
-                skyCol += uPrimary * 0.12 * smoothstep(0.45, -0.15, rd.y);
-                skyCol += spaceStarLayer(skyUv * 1.5, 16.0, uTime, 9.4, 0.78) * smoothstep(-0.04, 0.18, rd.y) * 1.15;
-                skyCol += spaceStarLayer(skyUv * 1.5 + 0.4, 28.0, uTime * 0.7, 31.1, 0.87) * smoothstep(0.04, 0.26, rd.y) * 0.68;
-
-                // Off-center sculpted pale ice-slate crescent world (crisp 3D noise relief, zero banded artifacts)
-                vec2 moonCenter = vec2(0.07 - par.x * 0.05, 0.27 - par.y * 0.04);
-                vec2 md = skyUv - moonCenter;
-                float mr = length(md);
-                float moonR = 0.155;
-                if (mr < moonR * 1.42) {
-                    float sunBias = smoothstep(-0.14, 0.12, md.x * 0.8 + md.y * 0.6);
-                    float limbHalo = exp(-max(mr - moonR, 0.0) * 34.0) * sunBias;
-                    skyCol += mix(uPrimary, uAccent, 0.55) * limbHalo * 0.34;
-                    if (mr < moonR) {
-                        float mz = sqrt(max(moonR * moonR - mr * mr, 0.0));
-                        vec3 mn = normalize(vec3(md.x, md.y, mz));
-                        vec3 mLight = normalize(vec3(0.76, 0.52, -0.18));
-                        float diff = max(dot(mn, mLight), 0.0);
-                        float fineRelief = noise3(mn * 9.5 + 1.4) * 0.6 + noise3(mn * 21.0 + 5.2) * 0.4;
-                        float crescent = pow(1.0 - max(mn.z, 0.0), 3.4) * smoothstep(-0.10, 0.45, dot(mn, mLight));
-                        vec3 moonCol = uBg * 0.25 + mix(uPrimary, uAccent, 0.62) * (diff * (0.42 + 0.42 * fineRelief) + crescent * 1.15);
-                        skyCol = mix(skyCol, moonCol, smoothstep(moonR, moonR - 0.004, mr));
-                    }
+            float reach = min(front.t, FARTHEST);
+            vec3 sky = glow + uBg * 0.45;
+            if (front.t > 12.0 || front.cover < 1.0) sky = glow + openSky(rd);
+            vec3 col = sky;
+            if (front.t < FARTHEST) {
+                // Where an edge covers only a part of the pixel, what is behind it shows as well.
+                if (front.cover < 1.0) {
+                    Hit behind = trace(vEye.xyz, rd, front.t);
+                    if (behind.t < FARTHEST) col = shade(behind, rd, sky, mist);
                 }
+                col = mix(col, shade(front, rd, sky, mist), front.cover);
             }
 
-            // Atmospheric glowing abyssal horizon mist tucked strictly down inside the canyon mouth
-            float vanishGlow = exp(-length(vec2(rd.x * 2.4, (rd.y + 0.06) * 2.2)) * 3.8);
-            float lowBeacon = exp(-abs(rd.x) * 38.0) * smoothstep(-0.24, -0.02, rd.y) * smoothstep(0.14, -0.02, rd.y);
-            skyCol += mix(uPrimary, uAccent, 0.28) * vanishGlow * 0.58;
-            skyCol += mix(uSecondary, uAccent, 0.55) * lowBeacon * 0.62;
+            // Searchlights sweeping slowly through the mist
+            float beams = searchlight(vView - vec2(-0.34, 0.12), vec2(vBeams.y, vBeams.x), 18.0, 1.9) * 0.15
+                + searchlight(vView - vec2(0.36, -0.04), vec2(vBeams.w, vBeams.z), 20.0, 2.2) * 0.11;
+            col += mix(uPrimary, uAccent, 0.58) * beams * smoothstep(2.0, 14.0, reach);
 
-            vec3 col = skyCol;
-            if (hit) {
-                vec3 pos = ro + rd * distTotal;
-                vec3 n = calcCanyonNormal(pos);
+            vec3 leaving = mix(uSecondary, uAccent, 0.30);
+            vec3 coming = mix(uPrimary, uAccent, 0.72);
+            col += shuttle(vLeaving.xy, vShuttleZ.x, 1.1, reach, leaving) + shuttle(vLeaving.zw, vShuttleZ.y, 1.1, reach, leaving)
+                + shuttle(vComing.xy, vShuttleZ.z, -1.1, reach, coming) + shuttle(vComing.zw, vShuttleZ.w, -1.1, reach, coming);
 
-                // Architectural 2-tap ambient occlusion for deep structural weight
-                float ao = clamp((mapCanyon(pos + n * 0.14, 0.14) / 0.14) * 0.55 + (mapCanyon(pos + n * 0.45, 0.45) / 0.45) * 0.45, 0.10, 1.0);
-
-                // Crisp beveled armored hull paneling & sub-panel seams
-                vec2 wallUv = abs(n.x) > 0.5 ? pos.zy : (abs(n.y) > 0.5 ? pos.xz : pos.xy);
-                vec2 plateId = floor(wallUv * 2.2);
-                vec2 plateF = fract(wallUv * 2.2);
-                float edgeDist = min(min(plateF.x, 1.0 - plateF.x), min(plateF.y, 1.0 - plateF.y));
-                float seam = smoothstep(0.022, 0.055, edgeDist);
-                float plateShade = 0.66 + 0.34 * hash21(plateId + 3.4);
-
-                // High-contrast cold starlight key + sharp metallic specular bevels
-                vec3 keyDir = normalize(vec3(0.50, 0.78, -0.32));
-                vec3 halfVec = normalize(keyDir - rd);
-                float diffKey = max(dot(n, keyDir), 0.0);
-                float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.95;
-                float fresnel = pow(1.0 - max(dot(n, -rd), 0.0), 3.6);
-                float upBounce = max(-n.y, 0.0) * 0.28 + max(dot(n, vec3(0.0, -0.35, -0.92)), 0.0) * 0.18;
-
-                vec3 hullBase = mix(uBg * 0.80, uPrimary * 0.30, 0.38) * plateShade * (0.72 + 0.28 * seam);
-                vec3 litHull = hullBase * (0.20 + 1.08 * diffKey) * ao
-                    + mix(uPrimary, uAccent, 0.60) * (spec + fresnel * 0.48) * ao
-                    + uPrimary * 0.20 * upBounce;
-
-                // Kilometer-scale micro-window strips & recessed illuminated hangar slits
-                if (abs(n.x) > 0.65 && pos.y > -1.80 && pos.y < 2.25) {
-                    vec2 winGrid = vec2(pos.z * 8.0, pos.y * 15.0);
-                    vec2 wid = floor(winGrid);
-                    vec2 wgv = fract(winGrid);
-                    float deckBand = step(0.46, hash21(vec2(floor(pos.z * 0.62), floor(pos.y * 2.2))));
-                    float winOn = step(0.66, hash21(wid + 19.3)) * deckBand;
-                    float winShape = step(0.18, wgv.x) * step(wgv.x, 0.82) * step(0.28, wgv.y) * step(wgv.y, 0.72);
-                    float winMask = winOn * winShape * seam * exp(-distTotal * 0.065);
-                    vec3 winCol = mix(uAccent, uPrimary, step(0.70, hash21(wid + 41.7)));
-                    litHull += winCol * winMask * 1.15;
-
-                    // Occasional glowing recessed hangar bay slit
-                    float bayId = floor(pos.z / CELL_SPAN);
-                    float bayH = hash21(vec2(bayId, sign(pos.x) * 4.3));
-                    if (bayH > 0.65) {
-                        float bayY = -0.15 + 0.9 * fract(bayH * 7.3);
-                        float bayLocalZ = abs(fract(pos.z / CELL_SPAN) - 0.5);
-                        float bayMask = smoothstep(0.065, 0.025, abs(pos.y - bayY)) * smoothstep(0.14, 0.09, bayLocalZ);
-                        litHull += mix(uPrimary, uAccent, 0.65) * bayMask * 1.25 * exp(-distTotal * 0.06);
-                    }
-                }
-
-                // Razor-crisp crimson plasma conduits along lower wall channels & twin trench floor rails
-                float wallConduit = exp(-abs(pos.y + 1.18) * 28.0) * abs(n.x);
-                float floorRails = exp(-abs(abs(pos.x) - 0.28) * 28.0) * smoothstep(-1.90, -2.18, pos.y) * max(n.y, 0.25);
-                float pulse = 0.75 + 0.25 * sin(pos.z * 0.95 - t * 3.4);
-                float dash = 0.45 + 0.55 * smoothstep(0.15, 0.28, fract(pos.z * 0.625));
-                vec3 plasmaCol = mix(uSecondary, uAccent, 0.24);
-                litHull += plasmaCol * (wallConduit * dash + floorRails * 1.25) * pulse * 1.85;
-                // Subtle crimson bounce lighting on nearby lower armored walls and deck
-                float wallBounce = exp(-abs(pos.y + 1.25) * 2.8) * abs(n.x) * 0.22;
-                float deckBounce = exp(-abs(abs(pos.x) - 0.28) * 3.2) * smoothstep(-1.75, -2.24, pos.y) * 0.28;
-                litHull += uSecondary * (wallBounce + deckBounce) * ao;
-
-                // Blinking warning beacons on upper monolith corners
-                vec2 bCell = vec2(floor(pos.z / CELL_SPAN), sign(pos.x));
-                float bDist = length(vec2(fract(pos.z / CELL_SPAN) - 0.5, pos.y - 1.18));
-                float bBlink = smoothstep(0.78, 0.98, sin(uTime * 2.5 + hash21(bCell) * TAU));
-                litHull += uSecondary * exp(-bDist * 30.0) * bBlink * 1.25 * abs(n.x);
-
-                // Deep atmospheric perspective fog merging seamlessly into the glowing central chasm
-                float fogAmount = 1.0 - exp(-distTotal * distTotal * 0.0020);
-                vec3 fogCol = mix(uBg * 0.75 + uPrimary * 0.16, mix(uPrimary, uAccent, 0.30) * 0.50, vanishGlow);
-                col = mix(litHull, fogCol, clamp(fogAmount, 0.0, 0.96));
-                col = mix(col, skyCol, smoothstep(12.0, maxDist, distTotal));
-            }
-
-            // 3. Sweeping volumetric xenon searchlights slicing diagonally across the misty chasm
-            float shaftDepth = hit ? distTotal : maxDist;
-            float beamPhase = sin(t * 0.36) * 0.22;
-            vec2 bUvA = rot2(0.42 + beamPhase) * (uv - vec2(-0.34, 0.12));
-            vec2 bUvB = rot2(-0.38 - beamPhase * 0.7) * (uv - vec2(0.36, -0.04));
-            float coneA = exp(-abs(bUvA.x) * (18.0 / max(0.35 + bUvA.y, 0.25))) * smoothstep(-0.2, 0.55, bUvA.y) * exp(-max(bUvA.y, 0.0) * 1.9);
-            float coneB = exp(-abs(bUvB.x) * (20.0 / max(0.35 + bUvB.y, 0.25))) * smoothstep(-0.2, 0.55, bUvB.y) * exp(-max(bUvB.y, 0.0) * 2.2);
-            float fogMask = smoothstep(2.0, 14.0, shaftDepth);
-            col += mix(uPrimary, uAccent, 0.58) * (coneA * 0.15 + coneB * 0.11) * fogMask;
-
-            // 4. Tiny gliding courier shuttles threading through the canyon
-            col += shuttleLights(ro, rd, shaftDepth, t);
-
-            // Touch shockwave ripples
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.85;
 
             fragColor = vec4(finalizeColor(col, pBase), 1.0);

@@ -1,14 +1,15 @@
 package com.aether.livewall.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,17 +19,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,10 +47,17 @@ import com.aether.livewall.ui.components.AetherIcon
 import com.aether.livewall.ui.components.AetherIconKind
 import com.aether.livewall.ui.components.GlassCard
 import com.aether.livewall.ui.components.GlassSettingToggleRow
+import com.aether.livewall.ui.components.MoreHint
+import com.aether.livewall.ui.components.Pill
 import com.aether.livewall.ui.components.SegmentedGlassBar
 import com.aether.livewall.ui.components.StatusBadge
+import com.aether.livewall.ui.components.TintedText
 import com.aether.livewall.ui.components.WallpaperThumbImage
+import com.aether.livewall.ui.components.blockTouches
+import com.aether.livewall.ui.components.glass
+import com.aether.livewall.ui.components.scrollBar
 import com.aether.livewall.ui.components.tactilePress
+import com.aether.livewall.ui.components.tintedGlass
 import com.aether.livewall.ui.theme.AetherColors
 import com.aether.livewall.ui.theme.AetherMotion
 import com.aether.livewall.ui.theme.LocalAetherAccent
@@ -58,7 +70,7 @@ fun SetupScreen(
     lockWallpaper: WallpaperConfig,
     hasSeparateLock: Boolean,
     isPowerSaveMode: Boolean,
-    updateNote: String,
+    updateNote: () -> String,
     needsNotificationPermission: Boolean,
     preferences: AppPreferences,
     onChangeHomeWallpaper: () -> Unit,
@@ -75,7 +87,7 @@ fun SetupScreen(
 ) {
     val accent = LocalAetherAccent.current
     val scroll = rememberScrollState()
-    val readinessFrac by animateFloatAsState(
+    val readiness = animateFloatAsState(
         targetValue = if (isWallpaperActive) 1f else 0.08f,
         animationSpec = AetherMotion.spatialGlide(),
         label = "setupProgress"
@@ -84,6 +96,7 @@ fun SetupScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .blockTouches()
             .background(
                 Brush.verticalGradient(
                     listOf(Color(0xFF060E1A), AetherColors.Obsidian, Color(0xFF030408))
@@ -93,26 +106,31 @@ fun SetupScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(270.dp)
-                .background(
-                    Brush.radialGradient(
+                .height(320.dp)
+                .drawWithCache {
+                    val halo = Brush.radialGradient(
                         listOf(
                             accent.primary.copy(alpha = 0.20f),
                             AetherColors.Mint.copy(alpha = 0.09f),
                             Color.Transparent
                         ),
-                        radius = 740f
+                        center = Offset(size.width / 2f, size.height * 0.22f),
+                        radius = size.height * 0.78f
                     )
-                )
+                    onDrawBehind { drawRect(halo) }
+                }
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .padding(end = 5.dp)
+                .scrollBar(scroll, top = 14.dp, bottom = 116.dp)
+                .padding(start = 5.dp)
                 .verticalScroll(scroll)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 15.dp)
                 .padding(top = 18.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -124,9 +142,9 @@ fun SetupScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
+                        TintedText(
                             text = "CONTROL CENTER",
-                            color = accent.primary,
+                            color = { accent.primary },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.6.sp
@@ -153,24 +171,18 @@ fun SetupScreen(
                 }
 
                 // Sleek animated liquid readiness progress strip
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.10f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(readinessFrac)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    if (isWallpaperActive) listOf(accent.primary, AetherColors.Mint)
-                                    else listOf(AetherColors.Amber, accent.primary)
-                                )
-                            )
+                Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+                    val corner = CornerRadius(size.height / 2f)
+                    val filled = Size(size.width * readiness.value.coerceIn(0f, 1f), size.height)
+                    drawRoundRect(Color.White.copy(alpha = 0.10f), cornerRadius = corner)
+                    drawRoundRect(
+                        Brush.horizontalGradient(
+                            if (isWallpaperActive) listOf(accent.primary, AetherColors.Mint)
+                            else listOf(AetherColors.Amber, accent.primary),
+                            endX = filled.width
+                        ),
+                        size = filled,
+                        cornerRadius = corner
                     )
                 }
             }
@@ -178,9 +190,11 @@ fun SetupScreen(
             if (isPowerSaveMode && preferences.pauseOnPowerSaver) {
                 GlassCard(
                     cornerRadius = 20.dp,
-                    borderBrush = Brush.linearGradient(
-                        listOf(AetherColors.Amber.copy(alpha = 0.55f), AetherColors.Amber.copy(alpha = 0.15f))
-                    )
+                    rim = {
+                        Brush.linearGradient(
+                            listOf(AetherColors.Amber.copy(alpha = 0.55f), AetherColors.Amber.copy(alpha = 0.15f))
+                        )
+                    }
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -323,7 +337,7 @@ fun SetupScreen(
                     )
 
                     Text(
-                        text = "Try 60 fps and Smart for everyday use. After a few seconds without touch, scenes ease to 30 fps or less. Heavy scenes use fewer pixels to keep your phone responsive.",
+                        text = "Try 60 fps and Smart for everyday use. After a minute without touch, scenes ease to 30 fps or less. The heaviest scenes use slightly fewer pixels to stay smooth.",
                         color = AetherColors.TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -401,12 +415,10 @@ fun SetupScreen(
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(accent.primary.copy(alpha = 0.16f))
-                                    .border(1.dp, accent.primary.copy(alpha = 0.45f), CircleShape),
+                                    .tintedGlass(Pill, fillAlpha = 0.16f, rimAlpha = 0.45f) { accent.primary },
                                 contentAlignment = Alignment.Center
                             ) {
-                                AetherIcon(AetherIconKind.DOWNLOAD, accent.primary, 16.dp)
+                                AetherIcon(AetherIconKind.DOWNLOAD, { accent.primary }, 16.dp)
                             }
                             Text(
                                 text = "App updates",
@@ -415,16 +427,9 @@ fun SetupScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        StatusBadge(text = "v${BuildConfig.VERSION_NAME}", toneColor = accent.primary)
+                        StatusBadge(text = "v${BuildConfig.VERSION_NAME}", tone = { accent.primary })
                     }
-                    Text(
-                        text = updateNote.ifEmpty {
-                            "Aether checks GitHub for new releases in the background and when opened, verifies every download, and tells you when one is ready."
-                        },
-                        color = AetherColors.TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp
-                    )
+                    UpdateNote(updateNote)
                     ShortcutPill("Check for updates", onCheckForUpdates, Modifier.fillMaxWidth())
                     if (needsNotificationPermission) {
                         ShortcutPill(
@@ -445,8 +450,22 @@ fun SetupScreen(
                     .padding(top = 4.dp)
             )
         }
+        MoreHint(
+            scroll, Orientation.Vertical, Modifier.navigationBarsPadding().padding(bottom = 92.dp),
+            label = "More settings", onlyAtStart = true
+        )
     }
 }
+
+@Composable
+private fun UpdateNote(note: () -> String) = Text(
+    text = note().ifEmpty {
+        "Aether checks GitHub for new releases in the background and when opened, verifies every download, and tells you when one is ready."
+    },
+    color = AetherColors.TextSecondary,
+    fontSize = 12.sp,
+    lineHeight = 18.sp
+)
 
 @Composable
 private fun SetupStepCard(
@@ -460,12 +479,13 @@ private fun SetupStepCard(
     buttonLabel: String,
     onClick: () -> Unit
 ) {
-    val accent = when {
-        neutralBadge -> LocalAetherAccent.current.primary
-        done -> AetherColors.Mint
-        else -> AetherColors.Amber
+    val chrome = LocalAetherAccent.current
+    val urgent = !done && !neutralBadge
+    val tone = ColorProducer {
+        if (neutralBadge) chrome.primary else if (done) AetherColors.Mint else AetherColors.Amber
     }
-    GlassCard(cornerRadius = 26.dp, elevated = !done && !neutralBadge, accentTint = accent) {
+    val label = if (urgent) tone else ColorProducer { AetherColors.TextPrimary }
+    GlassCard(cornerRadius = 26.dp, elevated = urgent, tint = tone) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -485,15 +505,13 @@ private fun SetupStepCard(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.16f))
-                            .border(1.dp, accent.copy(alpha = 0.48f), CircleShape),
+                            .tintedGlass(Pill, fillAlpha = 0.16f, rimAlpha = 0.48f, tint = tone),
                         contentAlignment = Alignment.Center
                     ) {
                         if (done && !neutralBadge) {
-                            AetherIcon(AetherIconKind.CHECK, accent, 16.dp)
+                            AetherIcon(AetherIconKind.CHECK, tone, 16.dp)
                         } else {
-                            Text(stepNumber, color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            TintedText(stepNumber, tone, 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Text(
@@ -504,7 +522,7 @@ private fun SetupStepCard(
                         maxLines = 2
                     )
                 }
-                StatusBadge(text = statusText, toneColor = accent)
+                StatusBadge(text = statusText, tone = tone)
             }
 
             Text(
@@ -519,20 +537,14 @@ private fun SetupStepCard(
                     .fillMaxWidth()
                     .height(46.dp)
                     .tactilePress(onClick = onClick)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(
-                        if (!done && !neutralBadge) {
-                            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.14f)))
-                        } else {
-                            Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.06f)))
-                        }
-                    )
-                    .border(
-                        1.dp,
-                        if (!done && !neutralBadge) accent.copy(alpha = 0.58f)
-                        else Color.White.copy(alpha = 0.15f),
-                        RoundedCornerShape(15.dp)
-                    )
+                    .glass(15.dp, rim = {
+                        SolidColor(if (urgent) tone().copy(alpha = 0.58f) else Color.White.copy(alpha = 0.15f))
+                    }) {
+                        Brush.horizontalGradient(
+                            if (urgent) listOf(tone().copy(alpha = 0.28f), tone().copy(alpha = 0.14f))
+                            else listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.06f))
+                        )
+                    }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -540,10 +552,10 @@ private fun SetupStepCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AetherIcon(icon, if (!done && !neutralBadge) accent else AetherColors.TextPrimary, 16.dp)
-                    Text(
+                    AetherIcon(icon, label, 16.dp)
+                    TintedText(
                         text = buttonLabel,
-                        color = if (!done && !neutralBadge) accent else AetherColors.TextPrimary,
+                        color = label,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -564,11 +576,9 @@ private fun ScreenPreviewMiniCard(
     Row(
         modifier = modifier
             .tactilePress(onClick = onClick)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
+            .glass(18.dp, rim = { SolidColor(accent.copy(alpha = 0.42f)) }) {
                 Brush.linearGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.04f)))
-            )
-            .border(1.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(18.dp))
+            }
             .padding(9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -591,8 +601,7 @@ private fun ScreenPreviewMiniCard(
                     .align(Alignment.TopCenter)
                     .padding(top = 3.dp)
                     .size(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xD904050B))
+                    .glass(Pill, fill = Color(0xD904050B))
             )
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -626,9 +635,7 @@ private fun ShortcutPill(label: String, onClick: () -> Unit, modifier: Modifier 
         modifier = modifier
             .height(42.dp)
             .tactilePress(onClick = onClick)
-            .clip(RoundedCornerShape(15.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(15.dp)),
+            .glass(15.dp, fill = Color.White.copy(alpha = 0.08f), rim = Color.White.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         Text(

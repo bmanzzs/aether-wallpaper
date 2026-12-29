@@ -2,6 +2,7 @@ package com.aether.livewall.render
 
 import com.aether.livewall.model.ShaderKind
 import com.aether.livewall.model.WallpaperKind
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -39,9 +40,42 @@ internal class FramePacer {
     fun delayMs(now: Long): Long = ((next - now) / 1_000_000L - 17L).coerceAtLeast(0L)
 }
 
+/**
+ * Picks the moment a frame should appear on screen: always equally long after the VSYNC it was started on.
+ * Without it a frame that takes the GPU a little longer than the one before appears a refresh later, and even
+ * motion looks like stutter.
+ */
+internal class PresentClock {
+    private var offset = 0L
+
+    fun reset() {
+        offset = 0L
+    }
+
+    /**
+     * [presents] and [deadlines] are the next [count] refreshes Android offers: when they light up, and when
+     * the picture must be finished for them. [work] is the time the GPU should get. Returns 0 if unknown.
+     */
+    fun pick(frameTime: Long, presents: LongArray, deadlines: LongArray, count: Int, work: Long): Long {
+        val refresh = if (count < 2) 0L else presents[1] - presents[0]
+        if (refresh <= 0L) return 0L
+        var choice = 0
+        while (choice < count && deadlines[choice] - frameTime < work) choice++
+        if (choice == count) return 0L
+        // Stay on the same step when the refreshes drift past the limit.
+        if (offset != 0L && choice > 0 &&
+            abs(presents[choice - 1] - frameTime - offset) < refresh / 2
+        ) choice--
+        offset = presents[choice] - frameTime
+        // Half a refresh early is safe on both sides: the refresh before is too soon, this one is not too late.
+        return presents[choice] - refresh / 2
+    }
+}
+
 /** Scene budgets apply to the shader pass only. System UI, photos and video retain full resolution. */
 internal object FramePolicy {
-    const val ACTIVE_NS = 2_500_000_000L
+    /** How long a wallpaper nobody touches keeps its full frame rate. Most looks at the home screen are shorter. */
+    const val ACTIVE_NS = 60_000_000_000L
 
     // Only the lightest scenes, drawn with this many pixels, may run at 120 fps.
     private const val LIGHT_SCENE = 1_620_000
@@ -53,14 +87,11 @@ internal object FramePolicy {
         else -> 120
     }
 
+    // The heaviest scenes get fewer pixels, so that no scene asks more of the GPU than the others by much.
     private fun pixelBudget(scene: ShaderKind): Int = when (scene) {
-        ShaderKind.VEIL_TRANSIT -> 540_000
-        ShaderKind.KUIPER_DRIFT, ShaderKind.SOVEREIGN_RIFT -> 690_000
-        ShaderKind.CARINA_CLIFFS, ShaderKind.AETHER_SANCTUARY,
-        ShaderKind.SILK_SPINDLE, ShaderKind.BRASS_CHOIR, ShaderKind.MIRROR_PINES,
-        ShaderKind.BISMUTH_BLOOM, ShaderKind.LODESTONE_SPIRE -> 1_000_000
-        ShaderKind.CORONAL_RAIN -> 1_100_000
-        ShaderKind.KEPLER_DAWN -> 1_150_000
+        ShaderKind.SOVEREIGN_RIFT, ShaderKind.BRASS_CHOIR -> 1_100_000
+        ShaderKind.VEIL_TRANSIT, ShaderKind.KUIPER_DRIFT -> 1_250_000
+        ShaderKind.KEPLER_DAWN, ShaderKind.CORONAL_RAIN, ShaderKind.BISMUTH_BLOOM, ShaderKind.LODESTONE_SPIRE,
         ShaderKind.ROCHE_LIMIT, ShaderKind.ROSEN_BRIDGE,
         ShaderKind.JOVIAN_EYE, ShaderKind.VELA_BEACON -> 1_450_000
         else -> LIGHT_SCENE
@@ -77,9 +108,9 @@ internal object FramePolicy {
             WallpaperKind.VIDEO, WallpaperKind.ANIMATED_IMAGE -> min(limit, 60)
             WallpaperKind.SHADER -> {
                 val maximum = when {
-                    load >= 3 -> 20
                     idle && requested <= 30 -> 20
-                    idle || load >= 2 -> 30
+                    // Fewer pixels go unnoticed for much longer than fewer frames.
+                    idle || load >= 3 -> 30
                     load > 0 || pixelBudget(scene) < LIGHT_SCENE -> 60
                     else -> 120
                 }
@@ -97,42 +128,85 @@ internal object FramePolicy {
         val penalty = when (load) {
             0 -> 1f
             1 -> 0.83f
-            2 -> 0.72f
-            else -> 0.62f
+            2 -> 0.70f
+            else -> 0.60f
         }
         val heat = if (thermal <= 30) 0.85f else 1f
         return (start * penalty * heat).coerceIn(0.20f, quality)
     }
 }
 
-/** Small hysteresis window. A cold compile or a single delayed VSYNC must not cause a resize. */
+/**
+ * Notices when the GPU cannot keep up. Changing the resolution is itself visible, so only a phone that falls
+ * behind for seconds on end gets a smaller picture. An app that is just opening, a shader compiling for the
+ * first time or a busy launcher are over long before that.
+ */
 internal class GpuPressure {
     var level = 0
         private set
-    private var strikes = 0
-    private var stableSince = 0L
+    private var windowStart = 0L
+    private var ignoreUntil = 0L
+    private var frames = 0
+    private var late = 0
+    private var strain = 0
+    private var calmSince = 0L
+    private var patience = CALM_NS
+    private var retried = false
 
+    /** For another scene or picture size, about which nothing is known yet. */
     fun reset() {
         level = 0
-        strikes = 0
-        stableSince = 0L
+        patience = CALM_NS
+        retried = false
+        calmSince = 0L
+        strain = 0
+        windowStart = 0L
+        ignoreUntil = 0L
+    }
+
+    /** The wallpaper has just appeared. What happens in the next moment says nothing about the scene. */
+    fun settle(now: Long) {
+        ignoreUntil = now + SETTLE_NS
+        windowStart = 0L
+        strain = 0
+        calmSince = 0L
     }
 
     fun sample(now: Long, overloaded: Boolean) {
-        if (overloaded) {
-            stableSince = 0L
-            strikes += 3
-            if (strikes >= 9) {
-                level = min(3, level + 1)
-                strikes = 0
-            }
-        } else {
-            strikes = (strikes - 1).coerceAtLeast(0)
-            if (stableSince == 0L) stableSince = now
-            if (level > 0 && now - stableSince >= 12_000_000_000L) {
-                level--
-                stableSince = now
-            }
+        if (now < ignoreUntil) return
+        if (windowStart == 0L) {
+            windowStart = now
+            frames = 0
+            late = 0
         }
+        frames++
+        if (overloaded) late++
+        if (now - windowStart < WINDOW_NS) return
+
+        val struggling = late >= 2 && late * 12 >= frames
+        // A phone that misses every other frame need not be watched for long.
+        strain = if (!struggling) 0 else strain + if (late * 2 >= frames) 2 else 1
+        if (struggling) calmSince = 0L else if (calmSince == 0L) calmSince = now
+        if (strain >= 3 && level < 3) {
+            level++
+            strain = 0
+            // More pixels were tried again and it did not work out, so wait longer before the next try.
+            if (retried && patience < CALM_LIMIT_NS) patience *= 2
+            retried = false
+        } else if (level > 0 && calmSince != 0L && now - calmSince >= patience) {
+            level--
+            retried = true
+            calmSince = now
+        }
+        windowStart = now
+        frames = 0
+        late = 0
+    }
+
+    private companion object {
+        const val WINDOW_NS = 1_000_000_000L
+        const val SETTLE_NS = 1_500_000_000L
+        const val CALM_NS = 20_000_000_000L
+        const val CALM_LIMIT_NS = 300_000_000_000L
     }
 }

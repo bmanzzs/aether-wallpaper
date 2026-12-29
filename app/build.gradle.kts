@@ -20,8 +20,8 @@ android {
         applicationId = "com.aether.livewall"
         minSdk = 28
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.3.0"
+        versionCode = 15
+        versionName = "1.4.0"
     }
 
     signingConfigs {

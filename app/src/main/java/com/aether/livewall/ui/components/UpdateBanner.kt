@@ -5,8 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -26,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,12 +52,11 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
         GlassCard(
             cornerRadius = 24.dp,
             elevated = true,
-            borderBrush = Brush.linearGradient(
-                listOf(
-                    accent.primary.copy(alpha = 0.65f),
-                    accent.secondary.copy(alpha = 0.45f)
+            rim = {
+                Brush.linearGradient(
+                    listOf(accent.primary.copy(alpha = 0.65f), accent.secondary.copy(alpha = 0.45f))
                 )
-            )
+            }
         ) {
             Column(
                 modifier = Modifier
@@ -73,7 +70,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "Update available · ${state.offer.version}",
                             subtitle = "$mb from GitHub. Verified before installing.",
-                            accent = accent.primary
+                            accent = { accent.primary }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -91,7 +88,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "Downloading Aether ${state.offer.version}",
                             subtitle = "${formatBytes(state.got)} of ${formatBytes(state.offer.size)}",
-                            accent = accent.primary
+                            accent = { accent.primary }
                         )
                         LinearProgressIndicator(
                             progress = { frac },
@@ -111,7 +108,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "Verifying update...",
                             subtitle = "Checking SHA-256 and signing key.",
-                            accent = accent.primary
+                            accent = { accent.primary }
                         )
                     }
 
@@ -119,7 +116,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "One quick permission",
                             subtitle = "Allow \"Install unknown apps\" for Aether, then return to finish installing ${state.offer.version}.",
-                            accent = AetherColors.Amber
+                            accent = { AetherColors.Amber }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -134,7 +131,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "Installing Aether ${state.offer.version}...",
                             subtitle = "Android will reopen Aether when done.",
-                            accent = AetherColors.Mint
+                            accent = { AetherColors.Mint }
                         )
                     }
 
@@ -142,7 +139,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
                         BannerHeader(
                             title = "Update paused",
                             subtitle = state.why,
-                            accent = AetherColors.Rose
+                            accent = { AetherColors.Rose }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -164,7 +161,7 @@ fun UpdateBanner(modifier: Modifier = Modifier) {
 private fun BannerHeader(
     title: String,
     subtitle: String,
-    accent: Color = AetherColors.Cyan
+    accent: ColorProducer
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -173,9 +170,7 @@ private fun BannerHeader(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.18f))
-                .border(1.dp, accent.copy(alpha = 0.48f), CircleShape),
+                .tintedGlass(Pill, fillAlpha = 0.18f, rimAlpha = 0.48f, tint = accent),
             contentAlignment = Alignment.Center
         ) {
             AetherIcon(AetherIconKind.DOWNLOAD, accent, 17.dp)
@@ -194,10 +189,7 @@ private fun AccentChip(label: String, onClick: () -> Unit, modifier: Modifier = 
         modifier = modifier
             .height(40.dp)
             .tactilePress(onClick = onClick)
-            .clip(RoundedCornerShape(13.dp))
-            .background(
-                Brush.linearGradient(listOf(accent.primary, accent.secondary))
-            )
+            .glass(13.dp) { Brush.linearGradient(listOf(accent.primary, accent.secondary)) }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -211,9 +203,7 @@ private fun QuietChip(label: String, onClick: () -> Unit, modifier: Modifier = M
         modifier = modifier
             .height(40.dp)
             .tactilePress(onClick = onClick)
-            .clip(RoundedCornerShape(13.dp))
-            .background(Color.White.copy(alpha = 0.09f))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(13.dp))
+            .glass(13.dp, fill = Color.White.copy(alpha = 0.09f), rim = Color.White.copy(alpha = 0.16f))
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {

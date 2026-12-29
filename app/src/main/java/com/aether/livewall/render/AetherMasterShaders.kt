@@ -7,620 +7,985 @@ package com.aether.livewall.render
  */
 object AetherMasterShaders {
 
+    private fun compose(body: String): String =
+        AetherShaders.COMMON_HEADER + "\n" + body.trimIndent()
+
     /**
      * 1. Gargantua: Relativistic Black Hole
      * Gravitationally lensed accretion disk bending over AND beneath the shadow sphere,
      * asymmetric Doppler beaming, razor photon ring, spiral plasma streaks, and lensed star arcs.
      */
-    val GARGANTUA_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        float starArcField(vec2 p, float rHole, float t) {
-            // Gravitational deflection pushes star coordinates outward near the Einstein radius
-            float r = length(p);
-            float warp = rHole * rHole * 0.48 / max(r, 0.06);
-            vec2 sp = p * (1.0 + warp * 0.85);
-            vec2 gv = fract(sp * 8.8) - 0.5;
-            vec2 id = floor(sp * 8.8);
-            float n = hash21(id + 4.3);
-            if (n < 0.80) return 0.0;
-            vec2 off = (vec2(hash21(id + 9.1), hash21(id + 2.7)) - 0.5) * 0.65;
-            float d = length(gv - off);
-            float tw = 0.6 + 0.4 * sin(t * (1.4 + fract(n * 19.0) * 2.2) + n * 37.0);
-            float s = exp(-d * (42.0 + fract(n * 13.0) * 26.0)) * tw;
-            if (n > 0.96) {
-                vec2 q = abs(gv - off);
-                s += exp(-q.x * 72.0) * exp(-q.y * 12.0) * 0.55 * tw;
-                s += exp(-q.y * 72.0) * exp(-q.x * 12.0) * 0.55 * tw;
+    internal val GARGANTUA_MAP = SceneMaps.map(1024, 1024, body = """
+        // R: fine threads of gas in the disk, G: its broad clouds. u runs once around the disk, v outward (log).
+        // B and A: coarse and fine half of 1 / distance on the paths of light around the hole.
+        // There u is the angle travelled (0 to a full turn), v how far from the middle the path is aimed.
+
+        const float CRITICAL = 2.598076;
+        const float FAR = 24.0;
+
+        // Follows one path of light and returns 1 / distance where it ends. The hole's horizon has the radius 1.
+        float inverseDistance(float aim, float turned) {
+            float h = turned / 96.0;
+            float u = 0.0;
+            float w = 1.0 / aim;
+            for (int i = 0; i < 96; i++) {
+                // Runge-Kutta steps for u'' = 1.5 u^2 - u.
+                float a = u * (1.5 * u - 1.0);
+                float u2 = u + 0.5 * h * w;
+                float w2 = w + 0.5 * h * a;
+                float a2 = u2 * (1.5 * u2 - 1.0);
+                float u3 = u + 0.5 * h * w2;
+                float w3 = w + 0.5 * h * a2;
+                float a3 = u3 * (1.5 * u3 - 1.0);
+                float u4 = u + h * w3;
+                float w4 = w + h * a3;
+                u += h / 6.0 * (w + 2.0 * w2 + 2.0 * w3 + w4);
+                w += h / 6.0 * (a + 2.0 * a2 + 2.0 * a3 + u4 * (1.5 * u4 - 1.0));
+                if (u >= 1.0) return 1.0;
+                if (u <= 0.0) return 0.0;
             }
-            return s * smoothstep(rHole * 0.98, rHole * 1.45, r);
+            return u;
         }
 
-        float diskNoise(float radius, float angle, float t) {
-            // Seamless swirl using periodic polar coordinates around the black hole axis
-            float twist = angle + 2.6 / max(radius, 0.22) - t * (1.25 / max(radius, 0.28));
-            vec2 p1 = vec2(cos(twist), sin(twist)) * (radius * 4.4);
-            vec2 p2 = vec2(cos(twist * 2.0 + 1.3), sin(twist * 2.0 + 1.3)) * (radius * 7.8);
-            float f1 = fbm4(p1 + vec2(t * 0.14, -t * 0.10));
-            float f2 = fbm4(p2 - vec2(t * 0.20, t * 0.12));
-            return clamp(f1 * 0.65 + f2 * 0.55, 0.0, 1.0);
+        // Noise drawn out along a loose spiral: after one turn it meets itself, turns cells further out.
+        float swirl(vec2 uv, float around, float outward, float turns, int octaves, float gain, float seed) {
+            float v = 0.0;
+            float a = 1.0;
+            float n = 0.0;
+            for (int i = 0; i < octaves; i++) {
+                v += a * tileNoise(vec2(uv.x * around, uv.y * outward - uv.x * turns), vec2(around, turns), seed + float(i) * 11.0);
+                n += a;
+                a *= gain;
+                around *= 2.0;
+                outward *= 2.0;
+                turns *= 2.0;
+            }
+            return v / n * 1.6;
         }
 
         void main() {
-            float t = uTime * 0.52;
+            vec2 uv = vUv;
+            uv.y += 0.016 * swirl(vUv, 4.0, 9.0, 3.0, 3, 0.5, 200.0);
+            float threads = 0.5 + 0.40 * swirl(uv, 2.0, 22.0, 3.0, 5, 0.80, 1.0) + 0.45 * swirl(uv, 4.0, 47.0, 9.0, 4, 0.80, 301.0);
+            float clouds = 0.5 + 0.80 * swirl(uv, 3.0, 7.0, 4.0, 5, 0.55, 90.0);
+
+            vec2 at = (gl_FragCoord.xy - 0.5) / (uResolution - 1.0);
+            float s = 2.0 * at.y - 1.0;
+            float aim = CRITICAL + s * abs(s) * (s < 0.0 ? CRITICAL : FAR - CRITICAL);
+            float u = floor(inverseDistance(max(aim, 1e-3), at.x * TAU) * 65535.0 + 0.5);
+            float coarse = floor(u / 256.0);
+            fragColor = vec4(sat(threads), sat(clouds), coarse / 255.0, (u - 256.0 * coarse) / 255.0);
+        }
+    """)
+
+    val GARGANTUA_VERT = AetherShaders.vertex("""
+        flat out vec4 vView;   // cos and sin of the roll, sin and cos of the height over the disk
+        flat out vec2 vCenter;
+
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            vec2 lean = uParallax * 0.12;
+            float roll = -0.24 + lean.x * 0.08;
+            float height = 0.118 - lean.y * 0.40;
+            vView = vec4(cos(roll), sin(roll), sin(height), cos(height));
+            vCenter = vec2(0.0, 0.33) - lean * 0.2;
+        }
+    """)
+
+    val GARGANTUA_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
+        uniform highp sampler2D uBake;
+        flat in vec4 vView;
+        flat in vec2 vCenter;
+
+        const float TAU = 6.28318530;
+        const float SIZE = 0.0608;          // radius of the horizon on screen; lengths around the hole are in such radii
+        const float CRITICAL = 2.598076;    // light aimed closer than this falls into the hole
+        const float FAR = 24.0;
+
+        // At most one star per cell, most of them faint. The brightest get a fine cross.
+        vec3 stars(vec2 p, float pixel) {
+            const float DENSITY = 12.0;
+            vec2 g = p * DENSITY;
+            vec2 cell = floor(g);
+            vec4 rnd = cellRandom(cell + vec2(131.0, 9.0));
+            vec2 d = abs(g - cell - 0.5 - (rnd.xy - 0.5) * 0.5) / DENSITY;
+            if (rnd.w > 0.40 || min(d.x, d.y) > 0.009 || max(d.x, d.y) > 0.0208) return vec3(0.0);
+            float bright = rnd.z * rnd.z;
+            bright = 0.06 + bright * bright;
+            // A star never gets smaller than a pixel, only fainter.
+            float ideal = 0.0011 + 0.0009 * bright;
+            float size = max(ideal, 0.62 * pixel);
+            bright *= ideal / size;
+            float r2 = dot(d, d) / (size * size);
+            vec2 arm = 1.0 - d / 0.0208;
+            arm *= arm * arm;
+            float light = 2.4 * exp(-0.5 * r2) + 0.16 * exp(-0.03 * r2)
+                + smoothstep(0.35, 0.90, rnd.z * rnd.z * rnd.z) * 0.6 * (arm.y * exp(-d.x / size) + arm.x * exp(-d.y / size));
+            light *= bright * (0.82 + 0.18 * sin(uTime * (1.0 + 2.0 * rnd.y) + rnd.x * TAU));
+            return mix(vec3(0.80, 0.90, 1.0), mix(vec3(1.0), uAccent, 0.8), fract(rnd.w * 41.0)) * light;
+        }
+
+        // 1 / distance from the hole where light aimed with row has turned by the given angle.
+        float inverseDistance(float row, float turned) {
+            vec2 halves = textureLod(uBake, vec2(turned / TAU, row) * (1023.0 / 1024.0) + 0.5 / 1024.0, 0.0).ba;
+            return dot(halves, vec2(65280.0, 255.0) / 65535.0);
+        }
+
+        // Light and opacity of the disk where a path of light crosses it.
+        vec4 disk(float inv, float turn, float across, vec3 cool, vec3 gold, vec3 hot) {
+            float r = 1.0 / max(inv, 0.02);
+            float v = (log(r) - 0.560) / 2.620;
+            // The threads run around the disk, so only their width matters for the level of detail.
+            float lod = log2(max(length(vec2(dFdx(v), dFdy(v))) * 1024.0, 1.0));
+            if (inv < 0.045 || inv > 0.57) return vec4(0.0);
+
+            // The gas turns in rings, each at its own steady speed, and neighbours are blended.
+            float ring = v * 15.0;
+            float inner = floor(ring);
+            float blend = ring - inner;
+            blend = blend * blend * (3.0 - 2.0 * blend);
+            float speed = 0.50 * exp(-inner * (2.620 / 15.0));
+            vec2 shift = uTime * vec2(speed, speed * 0.8397) + fract(inner * 0.618 + vec2(0.0, 0.618));
+            vec2 gas = mix(textureLod(uBake, vec2(turn + shift.x, v), lod).rg, textureLod(uBake, vec2(turn + shift.y, v), lod).rg, blend);
+
+            float edge = smoothstep(1.75, 3.0, r) * (1.0 - smoothstep(0.30, 0.95, v + 0.7 * (0.5 - gas.g)));
+            float density = edge * exp(2.0 * (gas.r - 0.5) + 1.8 * (gas.g - 0.5));
+            // Gas that comes towards us is brighter and hotter.
+            float g = sqrt(max(1.0 - 1.5 * inv, 0.0)) / (1.0 + sqrt(0.5 * inv * inv * inv) * across);
+            float light = density * mix(g, g * g, 0.5) * 4.0 * exp(-0.31 * r);
+            vec3 col = mix(cool, gold, smoothstep(0.0, 0.75, light));
+            col = mix(col, hot, smoothstep(0.35, 1.4, light));
+            return vec4(col * light, 1.0 - exp(-3.0 * light));
+        }
+
+        void main() {
             vec2 pBase = toCentered(vUv);
-            vec2 par = uParallax * 0.12;
-            vec2 center = vec2(0.0, 0.33) - par * 0.2;
-            vec2 pc = pBase - center;
+            vec2 lean = uParallax * 0.12;
+            float pixel = 1.0 / (min(uResolution.x, uResolution.y) * max(uZoom, 0.35));
+            vec2 pc = pBase - vCenter;
+            vec2 q = mat2(vView.x, -vView.y, vView.y, vView.x) * pc / SIZE;
+            float aim = length(q);
+            vec3 hot = mix(uAccent, vec3(1.0, 0.95, 0.86), 0.3);
+            vec3 gold = uPrimary * mix(vec3(1.0), uPrimary, 0.25);
+            vec3 cool = mix(uSecondary, uPrimary, 0.35);
 
-            // Tilt the accretion disk diagonally for cinematic widescreen drama on a tall phone
-            float tilt = -0.24 + par.x * 0.08;
-            float cs = cos(tilt), sn = sin(tilt);
-            vec2 q = mat2(cs, -sn, sn, cs) * pc;
+            // The hole pushes the pictures of the stars behind it outwards.
+            vec2 sky = pc * (1.0 - 0.022 / max(dot(pc, pc), 0.02));
+            vec3 col = uBg * 0.55 + stars(sky + lean * 0.08, pixel);
+            col *= smoothstep(CRITICAL + 0.05, CRITICAL + 0.8, aim);
 
-            float r = length(q);
-            float rHole = 0.158;
+            // Nothing of the disk shows further up or down than this.
+            if (abs(q.y - 1.6) < 8.2) {
+                float d = aim - CRITICAL;
+                float row = 0.5 + 0.5 * (d < 0.0 ? -sqrt(-d / CRITICAL) : sqrt(min(d / (FAR - CRITICAL), 1.0)));
+                // The light turns by this much before it meets the plane of the disk, and half a turn more for the second time.
+                float turned = atan(aim * vView.z, -q.y * vView.w);
+                float turn = atan(-q.y, q.x * vView.z) / TAU;
+                float across = q.x * vView.w;
+                vec4 under = aim < 7.0 ? disk(inverseDistance(row, turned + 0.5 * TAU), turn + 0.5, across, cool, gold, hot) : vec4(0.0);
+                vec4 front = disk(inverseDistance(row, turned), turn, across, cool, gold, hot);
+                col = col * (1.0 - under.a) + under.rgb;
+                float width = max(0.030, 0.8 * pixel / SIZE);
+                float ring = (d - 0.045) / width;
+                col += hot * 1.1 * exp(-ring * ring) * (1.0 - 0.09 * across);
+                col = col * (1.0 - front.a) + front.rgb;
+            }
+            // Glare of the hot inner disk in the lens.
+            float beyond = max(aim - 2.9, 0.0);
+            col += cool * (0.34 * exp(-0.42 * beyond) + 0.05 * exp(-0.9 * abs(q.y + 0.3) - 0.08 * aim)) * smoothstep(CRITICAL, 3.4, aim);
 
-            // True obsidian deep-space backdrop with subtle lensed star field
-            vec3 col = uBg * 0.55;
-            float stars = starArcField(pc + par * 0.08, rHole, uTime);
-            col += mix(vec3(0.92, 0.95, 1.0), uAccent, 0.3) * stars * 0.95;
-
-            // Soft galactic nebula haze tucked far behind the plane
-            float planeHaze = exp(-abs(q.y) * 4.2) * exp(-r * 1.4);
-            col += mix(uSecondary, uPrimary, 0.35) * planeHaze * 0.14;
-
-            float doppler = mix(0.48, 1.55, smoothstep(0.45, -0.45, q.x));
-            vec3 hotCol = mix(uAccent, vec3(1.0, 0.97, 0.92), 0.58);
-            float rBend = length(vec2(q.x * 0.92, q.y * 1.02));
-            // Even the widest halo is below its 0.004 threshold beyond this radius.
-            if (r <= rHole * 0.955) {
-                col = vec3(0.0);
-            } else if (rBend < 0.64) {
-                // 1. Gravitationally-lensed upper & lower halo arcs (skip 8-octave noise in empty black sky!)
-                float bandTop = exp(-pow(max((rBend - rHole * 1.32) * 14.5, 0.0), 1.55)) * smoothstep(-0.04, 0.12, q.y);
-                float bandBot = exp(-pow(max((rBend - rHole * 1.24) * 17.5, 0.0), 1.55)) * smoothstep(0.04, -0.10, q.y);
-                float haloOuter = exp(-pow(max((rBend - rHole * 1.62) * 7.8, 0.0), 1.6)) * smoothstep(-0.05, 0.18, abs(q.y));
-                float haloEnv = bandTop + bandBot + haloOuter;
-                vec3 warmCol = mix(uSecondary, uPrimary, 0.55);
-
-                if (haloEnv > 0.004) {
-                    float angHalo = atan(q.y, q.x);
-                    float haloStreaks = diskNoise(rBend * 1.65, angHalo + 1.2, t * 0.85);
-                    vec3 haloCol = mix(warmCol, hotCol, clamp(haloStreaks * 0.85 + (doppler - 0.5) * 0.45, 0.0, 1.0));
-                    col += haloCol * (bandTop * 1.15 + bandBot * 0.82) * (0.45 + 0.78 * haloStreaks) * doppler;
-                    col += mix(uSecondary, uPrimary, 0.4) * haloOuter * (0.35 + 0.65 * haloStreaks) * 0.46;
-                }
-
-                // 2. Crisp razor Einstein photon ring hugging the event horizon
-                float photon = exp(-pow(max(abs(r - rHole * 1.025) * 120.0, 0.0), 1.3));
-                float photonSoft = exp(-pow(max(abs(r - rHole * 1.05) * 32.0, 0.0), 1.45));
-                vec3 photonCol = mix(uPrimary, hotCol, smoothstep(0.3, -0.3, q.x));
-                col += photonCol * photon * 1.65 + uPrimary * photonSoft * 0.52 * doppler;
-
-                // 3. Punch out pure pitch-black event horizon shadow (back disk behind it stays occluded!)
-                float shadow = smoothstep(rHole * 1.015, rHole * 0.955, r);
-                col = mix(col, vec3(0.0), shadow);
+            // Embers drifting past, close to us.
+            vec2 drift = (pc + lean * 0.35) * 4.8;
+            drift.x -= uTime * 0.05;
+            vec2 cell = floor(drift);
+            vec4 rnd = cellRandom(cell + vec2(40.0, 200.0));
+            if (rnd.w > 0.82 && aim > 3.2) {
+                vec2 off = drift - cell - 0.5 - (rnd.xy - 0.5) * 0.5;
+                float far2 = dot(off, off);
+                col += mix(gold, hot, rnd.z) * (0.5 * exp(-far2 * 1800.0) + 0.10 * exp(-far2 * 260.0));
             }
 
-            // 4. Foreground horizontal accretion disk (skip plasma noise outside disk band!)
-            if (abs(q.y) < 0.22) {
-                vec2 dq = vec2(q.x, q.y * 5.8);
-                float dr = length(dq);
-                float inFront = smoothstep(-0.025, 0.015, -q.y);
-                float wingMask = smoothstep(rHole * 0.78, rHole * 1.18, dr)
-                    * exp(-max(dr - rHole * 1.15, 0.0) * 3.1)
-                    * exp(-abs(q.y) * (24.0 / (1.0 + dr * 1.2)));
-                float diskProfile = mix(wingMask * smoothstep(rHole * 0.96, rHole * 1.14, abs(q.x)), wingMask, inFront);
-                if (diskProfile > 0.003) {
-                    float turb = diskNoise(dr, atan(dq.y, dq.x), t * 1.1);
-                    float ridge = 0.52 + 0.48 * sin(dr * 48.0 - t * 2.2 + turb * 5.5);
-                    vec3 dCol = mix(uSecondary * 0.85, uPrimary, smoothstep(0.18, 0.68, turb));
-                    dCol = mix(dCol, hotCol, clamp(smoothstep(0.45, 0.92, turb * ridge) * doppler * 0.78, 0.0, 1.0));
-                    col += dCol * diskProfile * (0.48 + 0.95 * turb * ridge) * doppler;
-                }
-                float flare = exp(-abs(q.y) * 105.0) * exp(-max(dr - rHole * 1.05, 0.0) * 2.6);
-                col += hotCol * flare * mix(0.28, 0.88, inFront) * doppler * 0.65;
-            }
-
-            // Subtle lens-flare ambient dust sparks drifting slowly inward
-            vec2 sparkUv = (pc + par * 0.35) * 4.8;
-            sparkUv.x -= uTime * 0.05;
-            vec2 sid = floor(sparkUv);
-            vec2 sgv = fract(sparkUv) - 0.5;
-            float sparkN = hash21(sid + 77.2);
-            if (sparkN > 0.82 && r > rHole * 1.15) {
-                float sd = length(sgv - (vec2(hash21(sid + 2.1), hash21(sid + 8.3)) - 0.5) * 0.5);
-                col += mix(uPrimary, hotCol, fract(sparkN * 5.0)) * exp(-sd * 36.0) * 0.55;
-            }
-
-            // Gravitational touch ripples
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.85;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
     """.trimIndent()
 
     /**
      * 2. Astral Medusa: Bioluminescent Deep-Sea Glass Jellyfish
-     * Translucent pulsing bell with neural vein glow, Fresnel iridescent dome rim,
-     * seven undulating silk tentacles, drifting deep-sea light rays, and rising micro-bubbles.
+     * A pulsing see-through bell with glowing canals, a scalloped rim and an iridescent edge, three ruffled
+     * arms and four fine tentacles trailing behind its strokes, light from the surface and rising bubbles.
      */
-    val MEDUSA_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        float sdBell(vec2 p, float pulse) {
-            float w = 0.245 * (1.0 + pulse * 0.09);
-            float h = 0.195 * (1.0 - pulse * 0.06);
-            // Smooth scalloped umbrella curve
-            float scallop = sin(p.x * 38.0) * 0.008 * smoothstep(-0.02, -0.10, p.y);
-            vec2 q = vec2(p.x / max(w, 1e-4), (p.y + 0.02 - scallop) / max(h, 1e-4));
-            float dome = length(q) - 1.0;
-            // Tuck bottom slightly inward for organic jellyfish silhouette
-            float cut = (-0.06 - p.y) - cos(p.x / max(w, 1e-4) * 1.55) * 0.03;
-            return max(dome * min(w, h), cut);
+    val MEDUSA_VERT = AetherShaders.vertex("""
+        flat out vec4 vBody;    // middle of the bell, cos and sin of its tilt
+        flat out vec4 vShape;   // half width, height of the dome, half height of the open rim, squeeze
+
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            vec2 par = uParallax * 0.12;
+            float t = uTime * 0.72;
+            float swim = t * 1.35;
+            float pulse = sin(swim) * 0.5 + sin(swim * 2.0 - 0.6) * 0.15;
+            float tilt = sin(t * 0.26 - 0.5) * 0.12 - par.x * 0.1;
+            vBody = vec4(vec2(sin(t * 0.26) * 0.045, 0.38 + sin(swim - 0.7) * 0.032) - par * 0.22, cos(tilt), sin(tilt));
+            vShape = vec4(0.245 * (1.0 + pulse * 0.09), 0.235 * (1.0 - pulse * 0.06), 0.044 * (1.0 + pulse * 0.25), pulse);
+        }
+    """)
+
+    val MEDUSA_FRAG = compose("""
+        flat in vec4 vBody;
+        flat in vec4 vShape;
+
+        const float TAU = 6.28318530;
+        const float RIM = -0.060;   // height of the open rim of the bell
+
+        // Seven arms: the three in the middle are ruffled ribbons, the others fine threads. They trail behind
+        // the strokes of the bell.
+        vec3 arms(vec2 pj, float t, float swim, float pull, float pixel) {
+            float below = -pj.y - 0.035;
+            if (below < 0.0 || below > 0.86 || abs(pj.x - pull * below) > 0.31 + 0.10 * below) return vec3(0.0);
+            vec3 light = vec3(0.0);
+            float slow = below * 3.8 - t * 0.9;
+            for (int i = 0; i < 7; i++) {
+                float id = float(i) - 3.0;
+                float side = abs(id);
+                float span = 0.86 - side * 0.06;
+                float reach = below / span;
+                if (reach < 1.0) {
+                    float sway = sin(below * (7.5 + side * 0.9) - swim * 1.45 + id * 1.15) * (0.022 + below * 0.068)
+                        + sin(slow + id * 0.7) * 0.028 * reach;
+                    float x = abs(pj.x - id * 0.0583 * (1.0 + vShape.w * 0.08) - sway - pull * below);
+                    if (x < 0.11) {
+                        float left = 1.0 - reach;
+                        float beat = 0.5 + 0.5 * sin(below * 18.0 - swim * 2.4 + id * 1.9);
+                        beat *= beat;
+                        beat *= beat * beat;
+                        float shape;
+                        float haze = 0.030;
+                        if (side < 1.5) {
+                            // A ribbon that keeps turning: wide where we see its face, a line where we see its edge.
+                            float twist = sin(below * 23.0 - swim * 0.8 + id * 2.1);
+                            float ruffle = sin(below * 87.0 + id * 3.0 - swim * 0.5) * 0.0022;
+                            float wide = (0.0045 + 0.0165 * twist * twist + ruffle) * (0.30 + 0.70 * left);
+                            float inside = 1.0 - smoothstep(wide - 1.5 * pixel, wide + pixel, x);
+                            float r = x / wide;
+                            shape = inside * (0.30 + 0.60 * r * r * r * r + 0.26 * (1.0 - twist * twist));
+                            haze = 0.045;
+                        } else {
+                            float r = x / max(mix(0.0034, 0.0016, reach), 0.9 * pixel);
+                            shape = 0.95 / (1.0 + r * r * r * r) + 0.24 / (1.0 + r * r * 0.12);
+                        }
+                        float g = x / haze;
+                        float glow = 1.0 / (1.0 + g * g);
+                        vec3 tint = mix(uPrimary, uSecondary, 0.35 + 0.167 * side);
+                        tint = mix(tint, uAccent, beat * 0.75 + left * 0.18);
+                        light += tint * (shape * (0.9 + 1.3 * beat) + glow * glow * (0.30 + 0.46 * beat)) * left * (0.45 + 0.55 * left) * min(below * 25.0, 1.0);
+                    }
+                }
+            }
+            return light;
         }
 
         void main() {
             float t = uTime * 0.72;
+            float swim = t * 1.35;
             vec2 pBase = toCentered(vUv);
             vec2 par = uParallax * 0.12;
+            float pixel = 1.0 / (min(uResolution.x, uResolution.y) * max(uZoom, 0.35));
 
-            // Deep abyssal ocean gradient with faint sunlit god rays from the surface
+            // Deep water, with light from the surface slanting down.
             vec3 col = mix(uBg * 0.45, mix(uBg, uSecondary * 0.22, 0.48), smoothstep(-0.85, 0.95, vUv.y));
-            float rayX = pBase.x + par.x * 0.35 + (pBase.y - 0.8) * 0.22;
-            float godRays = pow(max(0.5 + 0.5 * sin(rayX * 9.5 + sin(t * 0.35 + rayX * 2.0) * 0.8), 0.0), 4.0)
-                * smoothstep(-0.3, 1.0, pBase.y);
-            col += mix(uPrimary, uSecondary, 0.4) * godRays * 0.095;
+            float depth = smoothstep(-0.3, 1.0, pBase.y);
+            if (depth > 0.0) {
+                float slant = pBase.x + par.x * 0.35 + (pBase.y - 0.8) * 0.22;
+                float ray = 0.5 + 0.5 * sin(slant * 9.5 + sin(t * 0.35 + slant * 2.0) * 0.8);
+                float fine = 0.5 + 0.5 * sin(slant * 41.0 - t * 0.31);
+                ray *= ray;
+                col += mix(uPrimary, uSecondary, 0.4) * ray * ray * (0.75 + 0.35 * fine) * depth * 0.095;
+            }
 
-            // Gentle swimming bob & contraction cycle
-            float swimPhase = t * 1.35;
-            float pulse = sin(swimPhase) * 0.5 + sin(swimPhase * 2.0 - 0.6) * 0.15;
-            vec2 jellyCenter = vec2(sin(t * 0.26) * 0.045, 0.38 + sin(swimPhase - 0.7) * 0.032) - par * 0.22;
-            vec2 pj = pBase - jellyCenter;
-            float tilt = sin(t * 0.26 - 0.5) * 0.12 - par.x * 0.1;
-            float cs = cos(tilt), sn = sin(tilt);
-            pj = mat2(cs, -sn, sn, cs) * pj;
+            vec2 pj = pBase - vBody.xy;
+            pj = vec2(vBody.z * pj.x + vBody.w * pj.y, vBody.z * pj.y - vBody.w * pj.x);
+            vec3 trailing = arms(pj, t, swim, par.x * 0.18, pixel);
 
-            // 1. Seven flowing translucent silk tentacles (skipped completely outside jellyfish column!)
-            float below = -pj.y - 0.04;
-            if (below > -0.02 && below < 0.86 && abs(pj.x) < 0.42) {
-                vec3 tentCol = vec3(0.0);
-                for (int i = 0; i < 7; i++) {
-                    float fi = float(i) - 3.0;
-                    float norm = fi / 3.0;
-                    float anchorX = norm * 0.175 * (1.0 + pulse * 0.08);
-                    float span = 0.86 - abs(norm) * 0.18;
-                    if (below >= span) continue;
-                    float reach = max(below / span, 0.0);
-                    float env = smoothstep(-0.02, 0.04, below) * pow(max(1.0 - reach, 0.0), 1.35);
-                    float sway = sin(below * (7.5 + abs(fi) * 0.9) - swimPhase * 1.45 + fi * 1.15) * (0.022 + below * 0.068)
-                        + sin(below * 3.8 - t * 0.9 + fi * 0.7) * 0.028 * reach;
-                    float dx = abs(pj.x - (anchorX + sway + par.x * below * 0.18));
-                    float thick = mix(0.011, 0.0028, reach) * (abs(fi) < 1.5 ? 1.45 : 0.85);
-                    float coreLine = exp(-dx / max(thick, 1e-4));
-                    float glowLine = exp(-dx / max(thick * 4.8, 1e-4)) * 0.34;
-                    float bead = pow(max(0.5 + 0.5 * sin(below * 18.0 - swimPhase * 2.4 + fi * 1.9), 0.0), 8.0);
-                    vec3 tc = mix(uPrimary, uSecondary, 0.35 + 0.5 * abs(norm));
-                    tc = mix(tc, uAccent, bead * 0.65 + (1.0 - reach) * 0.18);
-                    tentCol += tc * (coreLine * 0.85 + glowLine + bead * coreLine * 0.8) * env;
+            // The bell is a dome over an open rim, seen a little from below.
+            vec2 e = vec2(pj.x / vShape.x, (pj.y - RIM) / (pj.y > RIM ? vShape.y : vShape.z));
+            float q = length(e);
+            vec3 skin = mix(uSecondary, uPrimary, smoothstep(-0.08, 0.16, pj.y));
+            float outside = max(length(vec2(e.x, (pj.y - RIM - 0.02) / vShape.y)) - 0.96, 0.0);
+            col += skin * 0.42 / (1.0 + outside * outside * 8.0 + outside * 2.4) * (1.0 - smoothstep(0.5, 2.4, outside));
+            col += trailing * 0.92;
+            if (outside < 0.55) {
+                float around = 1.0 - smoothstep(0.08, 0.55, outside);
+                float steep = length(vec2(e.x / vShape.x, e.y / (e.y > 0.0 ? vShape.y : vShape.z)));
+                float depthIn = (1.0 - q) / max(steep / max(q, 1e-3), 1.0);
+                float root = pj.y - RIM + 0.045;
+                col += mix(skin, vec3(0.85, 0.95, 1.0), 0.45) * (0.34 / (1.0 + root * root * (root > 0.0 ? 900.0 : 130.0))) * (1.0 - smoothstep(0.55, 1.15, abs(e.x))) * around;
+                if (q < 1.10) {
+                    float wall = sqrt(max(1.0 - min(e.y > 0.0 ? e.y : 0.0, 0.999) * e.y, 1e-3));
+                    float a = clamp(e.x / wall, -1.0, 1.0);
+                    float front = sqrt(1.0 - a * a);
+                    float round = atan(a, front + 1e-4);
+                    // The rim is cut into sixteen flaps on the side we see.
+                    float flap = abs(fract(round * 5.0929582) - 0.5) * 2.0;
+                    float edge = depthIn + (e.y < 0.0 ? 0.009 * (1.0 - flap * flap) * front - 0.004 : -0.004 * (1.0 - min(e.y * 8.0, 1.0)));
+                    float inside = smoothstep(-pixel, 1.5 * pixel, edge);
+
+                    float facing = sqrt(max(1.0 - q * q, 0.0));
+                    float thin = 1.0 - facing;
+                    thin *= thin;
+                    vec4 grain = noise4(vec2(round * 7.0, e.y * 9.0) + 20.0);
+
+                    // Canals run from the top to the rim and carry pulses of light.
+                    float canal = (0.5 - 0.5 * flap) * (0.35 + 0.65 * wall) / 0.075;
+                    canal = (1.0 / (1.0 + canal * canal)) * (1.0 - smoothstep(0.70, 0.98, e.y));
+                    float wave = 0.5 + 0.5 * sin((1.0 - e.y) * 5.5 - swim * 2.0);
+
+                    // The far side of the rim, seen through the bell.
+                    float behind = (pj.y - RIM - vShape.z * sqrt(max(1.0 - e.x * e.x, 0.0))) / 0.0042;
+                    float ring = exp(-behind * behind);
+                    float hollow = 1.0 - smoothstep(-2.4, 0.8, behind);
+
+                    // Four horseshoes glow around the stomach.
+                    vec2 organ = vec2(pj.x, (pj.y - 0.045) * 2.1);
+                    float r2 = dot(organ, organ) + 1e-5;
+                    float shoe = (sqrt(r2) - 0.092 * sqrt(abs(2.0 * organ.x * organ.y) / r2) - 0.006 * grain.g) / 0.0130;
+                    float belly = length((pj - vec2(0.0, 0.035)) * vec2(1.4, 1.8));
+                    float throb = 0.85 + 0.25 * sin(swim);
+
+                    vec3 body = skin * (0.10 + 0.10 * grain.r + 0.62 * thin + 0.34 * canal * (0.35 + 0.65 * wave));
+                    body += mix(uAccent, vec3(1.0), 0.30) * throb * ((0.17 * exp(-shoe * shoe) + 0.17 - 0.17 * smoothstep(-1.5, 1.2, shoe)) * min(r2 * 700.0, 1.0) + 0.50 * exp(-belly * 11.0));
+                    body += mix(uPrimary, uAccent, 0.5) * ring * 0.26;
+                    body *= 1.0 - 0.35 * hollow;
+                    vec2 shine = (pj - vec2(-0.085, 0.105)) * vec2(0.80, 1.7) + vec2(0.0, pj.x + 0.085) * -0.75;
+                    body += vec3(0.92, 0.98, 1.0) * 0.55 * exp(-dot(shine, shine) * 900.0);
+                    col = mix(col, body, inside * mix(0.62, 0.90, thin));
+
+                    // Light caught in the thin outer edge, in changing colours.
+                    float line = edge / 0.0030;
+                    vec3 film = mix(uPrimary, uAccent, 0.5 + 0.5 * sin(round * 2.0 + e.y * 3.0 + t));
+                    col += mix(film, vec3(1.0), 0.35) * 0.85 * exp(-line * line) * (0.55 + 0.45 * max(e.y, 0.0) + 0.35 * (e.y < 0.0 ? front : 0.0));
                 }
-                col += tentCol * 0.92;
+
+                // The whole edge shines into the water, and more softly into the bell.
+                float away = abs(depthIn);
+                if (e.y < 0.0 && q > 1.0) {
+                    away = length(max(vec2(abs(pj.x) - vShape.x, RIM - pj.y - vShape.z * sqrt(max(1.0 - e.x * e.x, 0.0))), 0.0));
+                }
+                float shining = (exp(-away * 62.0) * 0.62 + exp(-away * 20.0) * 0.16) * around;
+                col += mix(mix(uPrimary, uAccent, smoothstep(-0.10, 0.14, pj.y)), vec3(1.0), 0.32) * shining;
             }
 
-            // 2. Translucent pulsing glass bell (outer glow -> inner organ glow -> razor Fresnel rim)
-            float d = sdBell(pj, pulse);
-            float bellMask = smoothstep(0.005, -0.006, d);
-            float outerGlow = exp(-max(d, 0.0) * 14.0);
-            float rim = exp(-abs(d) * 78.0);
-
-            vec3 bellGrad = mix(uSecondary, uPrimary, smoothstep(-0.08, 0.16, pj.y));
-            col += bellGrad * outerGlow * 0.40;
-            if (d < 0.125) {
-                // Inner glowing horseshoe bioluminescent organs & radial rib veins
-                float ang = atan(pj.y + 0.05, pj.x);
-                float ribFreq = 18.0;
-                float ribs = pow(max(0.5 + 0.5 * sin(ang * ribFreq), 0.0), 5.0);
-                float ribWave = 0.5 + 0.5 * sin(length(pj) * 14.0 - swimPhase * 2.0);
-                float coreOrgan = exp(-length((pj - vec2(0.0, 0.02)) * vec2(1.4, 1.8)) * 9.5);
-                float bellSpec = exp(-length((pj - vec2(-0.08, 0.085)) * vec2(1.3, 2.2)) * 12.0);
-
-                vec3 insideCol = bellGrad * (0.28 + 0.52 * ribs * ribWave)
-                    + mix(uAccent, vec3(1.0), 0.45) * coreOrgan * (0.75 + 0.35 * sin(swimPhase))
-                    + vec3(0.92, 0.98, 1.0) * bellSpec * 0.52;
-                vec3 rimCol = mix(uPrimary, uAccent, smoothstep(-0.08, 0.12, pj.y + sin(ang * 2.0 + t) * 0.06));
-
-                col = mix(col, insideCol, bellMask * 0.86);
-                col += mix(rimCol, vec3(1.0), 0.32) * rim * 1.15;
+            // Bubbles on their way up: a thin bright edge and a small highlight.
+            vec2 rising = (pBase + par * 0.55) * 5.6;
+            rising.y -= uTime * 0.14;
+            vec2 cell = floor(rising);
+            vec4 rnd = cellRandom(cell + vec2(31.0, 4.0));
+            if (rnd.w > 0.78) {
+                vec2 off = rising - cell - 0.5 - vec2(sin(uTime * 0.8 + rnd.x * TAU) * 0.2, cos(uTime * 0.6 + rnd.y * TAU) * 0.18);
+                float size = 0.030 + 0.055 * rnd.z;
+                vec2 b = off / size;
+                float r = length(b);
+                float soft = pixel * 5.6 / size;
+                float ball = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, r);
+                vec2 spot = b - vec2(-0.38, 0.42);
+                col += mix(uPrimary, uAccent, rnd.x) * (ball * (0.05 + 0.60 * r * r * r * r * r * r) + 0.10 / (1.0 + r * r * r * r))
+                    + ball * vec3(0.9, 0.97, 1.0) * 0.6 * exp(-dot(spot, spot) * 22.0);
             }
 
-            // Rising luminous micro-bubbles & ocean plankton specks
-            vec2 bu = (pBase + par * 0.55) * 5.6;
-            bu.y -= uTime * 0.14;
-            vec2 bid = floor(bu);
-            vec2 bgv = fract(bu) - 0.5;
-            float bn = hash21(bid + 31.4);
-            if (bn > 0.78) {
-                vec2 boff = vec2(sin(uTime * 0.8 + bn * 20.0) * 0.2, cos(uTime * 0.6 + bn * 15.0) * 0.18);
-                float bd = length(bgv - boff);
-                float bSize = 0.04 + fract(bn * 17.0) * 0.05;
-                float ring = exp(-abs(bd - bSize) * 65.0) * 0.65 + exp(-bd * 28.0) * 0.45;
-                col += mix(uPrimary, uAccent, fract(bn * 9.0)) * ring * 0.58;
+            // Specks of plankton drifting in the light.
+            vec2 drift = (pBase + par * 0.30) * 13.0 + vec2(uTime * 0.05, -uTime * 0.09);
+            cell = floor(drift);
+            rnd = cellRandom(cell + vec2(150.0, 77.0));
+            if (rnd.w > 0.72) {
+                vec2 off = (drift - cell - 0.5 - (rnd.xy - 0.5) * 0.8) / 13.0;
+                float size = max(0.0012, 0.7 * pixel);
+                col += mix(uPrimary, vec3(1.0), 0.3) * 0.30 * rnd.z * exp(-dot(off, off) / (size * size)) * (0.6 + 0.4 * sin(uTime * 0.7 + rnd.x * TAU));
             }
 
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.92;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
-    """.trimIndent()
+    """)
 
     /**
      * 3. Shattered Prism: Ray-traced 3D Crystal Monolith
-     * Floating faceted octahedron-prism with orbital crystal shards, studio Fresnel reflection,
-     * rainbow chromatic edge dispersion, glowing internal caustic core, and soft shadow aura.
+     * A tall faceted crystal and three shards in orbit. Light is mirrored on the facets, bent, thrown back and
+     * forth inside and split into colours on its way out, around a glowing core and between soft beams.
      */
-    val PRISM_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        mat3 rotateXZ(float a) {
-            float c = cos(a), s = sin(a);
-            return mat3(c,0,s, 0,1,0, -s,0,c);
+    val PRISM_VERT = AetherShaders.vertex("""
+        // For each crystal: its middle as seen from the eye and half its thickness between two opposite
+        // facets, and the turn into its own frame as a quaternion.
+        flat out vec4 vPlace0;
+        flat out vec4 vPlace1;
+        flat out vec4 vPlace2;
+        flat out vec4 vPlace3;
+        flat out vec4 vTurn0;
+        flat out vec4 vTurn1;
+        flat out vec4 vTurn2;
+        flat out vec4 vTurn3;
+        flat out vec3 vKey;
+        flat out vec3 vFill;
+
+        vec4 both(vec4 a, vec4 b) {
+            return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
         }
 
-        mat3 rotateXY(float a) {
-            float c = cos(a), s = sin(a);
-            return mat3(c,s,0, -s,c,0, 0,0,1);
+        vec4 turnY(float a) {
+            return vec4(0.0, -sin(0.5 * a), 0.0, cos(0.5 * a));
         }
 
-        mat3 rotateYZ(float a) {
-            float c = cos(a), s = sin(a);
-            return mat3(1,0,0, 0,c,s, 0,-s,c);
+        void shard(float id, float t, vec3 eye, out vec4 place, out vec4 turn) {
+            float a = t * (0.48 + id * 0.11) + id * 2.094395;
+            float far = 0.44 + sin(t * 0.55 + id * 1.7) * 0.04;
+            place = vec4(vec3(cos(a) * far, sin(a * 1.3 + id) * 0.17, sin(a) * far * 0.50) - eye, (0.056 + id * 0.010) * 0.57735);
+            float roll = 0.5 * (t * 0.75 - id);
+            turn = both(vec4(sin(roll), 0.0, 0.0, cos(roll)), turnY(t * 1.1 + id));
         }
 
-        // An octahedron is the intersection of four pairs of parallel planes.
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            float t = uTime * 0.72;
+            vec3 eye = vec3(uParallax * 0.14 * vec2(0.22, 0.18), 2.05);
+            vPlace0 = vec4(vec3(0.0, sin(t * 0.85) * 0.038, 0.0) - eye, 0.33 / 1.8252);
+            float lean = 0.5 * (sin(t * 0.28) * 0.14 + uParallax.y * 0.35);
+            vTurn0 = both(vec4(0.0, 0.0, sin(lean), cos(lean)), turnY(t * 0.36 + uParallax.x * 0.75));
+            shard(0.0, t, eye, vPlace1, vTurn1);
+            shard(1.0, t, eye, vPlace2, vTurn2);
+            shard(2.0, t, eye, vPlace3, vTurn3);
+            vKey = normalize(vec3(-0.72 + uParallax.x * 0.55, 0.82 + uParallax.y * 0.4, 0.82));
+            vFill = normalize(vec3(0.85 - uParallax.x * 0.45, -0.45, 0.65));
+        }
+    """)
+
+    val PRISM_FRAG = compose("""
+        flat in vec4 vPlace0;
+        flat in vec4 vPlace1;
+        flat in vec4 vPlace2;
+        flat in vec4 vPlace3;
+        flat in vec4 vTurn0;
+        flat in vec4 vTurn1;
+        flat in vec4 vTurn2;
+        flat in vec4 vTurn3;
+        flat in vec3 vKey;
+        flat in vec3 vFill;
+
+        // Axis lengths that give every facet of the tall crystal and of the regular shards a unit normal.
+        const vec3 TALL = vec3(0.64650, 0.40543, 0.64650);
+        const vec3 EVEN = vec3(0.57735);
+
+        vec3 turned(vec4 q, vec3 v) {
+            return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+        }
+
+        // An octahedron lies between four pairs of parallel planes. This is the height over their middles.
         vec4 facetPairs(vec3 p) {
             return p.x + vec4(p.y, p.y, -p.y, -p.y) + vec4(p.z, -p.z, p.z, -p.z);
         }
 
-        void crystal(vec3 ro, vec3 rd, mat3 toLocal, float size, float shard,
-                     inout float best, inout float closest, inout vec3 normal, inout float isShard) {
-            vec3 o = toLocal * ro;
-            vec3 d = toLocal * rd;
-            vec4 q = facetPairs(o);
-            vec4 v = facetPairs(d);
-            v = mix(v, vec4(1e-6), lessThan(abs(v), vec4(1e-6)));
-            vec4 ta = (-size - q) / v;
-            vec4 tb = ( size - q) / v;
-            vec4 lo = min(ta, tb);
-            vec4 hi = max(ta, tb);
+        // The normal of the facet that is marked with its sign.
+        vec3 facetNormal(vec4 m, vec3 axes) {
+            return axes * vec3(m.x + m.y + m.z + m.w, m.x + m.y - m.z - m.w, m.x - m.y + m.z - m.w);
+        }
+
+        vec4 notZero(vec4 v) {
+            return mix(v, vec4(1e-6), lessThan(abs(v), vec4(1e-6)));
+        }
+
+        // hit: distance, share of the pixel that is covered, number of the crystal.
+        void meet(vec3 rd, vec4 place, vec4 turn, vec3 axes, float bound, float id, float pixel, inout vec3 hit) {
+            float b = dot(place.xyz, rd);
+            if (dot(place.xyz, place.xyz) - b * b > bound * bound) return;
+            vec3 d = turned(turn, rd);
+            vec3 flatO = turned(turn, -place.xyz) * axes;
+            vec3 flatD = d * axes;
+            // Stretched like this, the crystal fits into a ball.
+            vec3 off = cross(flatO, flatD);
+            if (dot(off, off) > 1.05 * place.w * place.w * dot(flatD, flatD)) return;
+            vec4 f = facetPairs(flatO);
+            vec4 v = notZero(facetPairs(flatD));
+            vec4 way = sign(v);
+            vec4 lo = (-way * place.w - f) / v;
+            vec4 hi = (way * place.w - f) / v;
             float enter = max(max(lo.x, lo.y), max(lo.z, lo.w));
             float leave = min(min(hi.x, hi.y), min(hi.z, hi.w));
-            if (enter <= leave && enter > 0.0) {
-                if (enter < best) {
-                    best = enter;
-                    isShard = shard;
-                    // Smooth the sign of the facet gradient across a narrow bevel.
-                    vec3 g = clamp((o + d * enter) / 0.0025, -1.0, 1.0);
-                    normal = normalize(g * toLocal);
+            // How far the pixel is inside the outline, from the two facets that meet there.
+            vec3 front = facetNormal(-way * step(enter, lo), axes);
+            vec3 back = facetNormal(way * step(hi, vec4(leave)), axes);
+            float vb = dot(back, d);
+            float ratio = vb / min(dot(front, d), -1e-4);
+            float slope = sqrt(max(1.0 - 2.0 * ratio * dot(front, back) + ratio * ratio, 1e-6));
+            float cover = clamp(0.5 + vb * (leave - enter) / (enter * slope * pixel), 0.0, 1.0);
+            if (cover > 0.0 && enter < hit.x) hit = vec3(enter, cover, id);
+        }
+
+        // The room around the crystals: dim coloured walls, a tall white window with bars, a round lamp and a tube.
+        // spread pulls the colours of white light apart, as glass does.
+        vec3 room(vec3 d, float spread) {
+            vec3 walls = smoothstep(vec3(0.20, 0.25, 0.45), vec3(1.0), vec3(dot(d, vec3(0.83, 0.12, -0.54)), dot(d, vec3(-0.76, 0.10, -0.64)), dot(d, vec3(0.30, -0.82, -0.49))));
+            walls *= walls;
+            vec3 apart = spread * vec3(-1.0, 0.0, 1.0);
+            vec3 tube = 1.0 - smoothstep(0.015, 0.075, abs(d.x * 0.6 + d.y * 0.8 - 0.42 + apart * 0.030));
+            vec3 window = smoothstep(0.78, 1.0, dot(d, vKey) + apart * 0.035);
+            vec3 bars = smoothstep(-0.5, 0.4, cos((d.x * 0.752 + d.z * 0.660) * 17.0 + apart * 0.55));
+            float up = 0.5 + 0.5 * d.y;
+            return uBg * 0.4 + uSecondary * (0.03 + 0.62 * walls.x) + uPrimary * (0.07 * up * up + 0.66 * walls.y) + uAccent * 0.46 * walls.z
+                + window * (0.22 + 0.78 * bars) * 2.3 + mix(uPrimary, vec3(1.0), 0.35) * 1.4 * smoothstep(0.86, 0.95, dot(d, vFill))
+                + mix(uAccent, vec3(1.0), 0.6) * tube * 1.3 * clamp(-3.0 * d.z, 0.0, 1.0);
+        }
+
+        // Follows the light through one crystal: mirrored on the front, bent, thrown back and forth inside,
+        // split into colours where it leaves.
+        vec3 crystal(vec3 rd, vec4 place, vec4 turn, vec3 axes, float enter, float pixel, float heart) {
+            const float INDEX = 1.62;
+            float h = place.w;
+            vec4 back = vec4(-turn.xyz, turn.w);
+            vec3 d = turned(turn, rd);
+            vec3 p = turned(turn, -place.xyz) + d * enter;
+            vec4 f = facetPairs(p * axes);
+            vec4 v = facetPairs(d * axes);
+            // Which facet was hit: the one closest to its plane that faces the eye.
+            vec4 gap = abs(f + sign(v) * h);
+            float least = min(min(gap.x, gap.y), min(gap.z, gap.w));
+            vec4 mark = step(gap, vec4(least));
+            vec3 n = normalize(facetNormal(-sign(v) * mark, axes));
+            float fine = enter * pixel;
+
+            float facing = clamp(-dot(n, d), 0.0, 1.0);
+            float grazing = 1.0 - facing;
+            float mirror = 0.056 + 0.944 * grazing * grazing * grazing * grazing * grazing;
+            vec3 col = room(turned(back, reflect(d, n)), 0.0) * mirror;
+
+            // The ground edge around the facet catches the light of the window.
+            vec4 side = h - abs(f) + mark * 9.0;
+            float edge = min(min(side.x, side.y), min(side.z, side.w));
+            vec3 bevel = normalize(facetNormal(-sign(v) * mark + sign(f) * step(side, vec4(edge)), axes));
+            float glint = max(dot(turned(back, bevel), normalize(vKey - rd)), 0.0);
+            float line = 1.0 - smoothstep(0.0008, 0.0008 + 1.5 * fine, edge);
+            vec3 lineCol = mix(mix(uPrimary, uAccent, glint), vec3(1.0), 0.45) * (0.22 + 1.1 * glint * glint * glint * glint);
+
+            vec3 tint = mix(vec3(1.0), mix(uPrimary, uSecondary, 0.5), 0.35);
+            vec3 left = vec3(1.0 - mirror) * tint;
+            d = refract(d, n, 1.0 / INDEX);
+            for (int i = 0; i < 3; i++) {
+                f = facetPairs(p * axes);
+                v = notZero(facetPairs(d * axes));
+                vec4 far = (sign(v) * h - f) / v;
+                float path = max(min(min(far.x, far.y), min(far.z, far.w)), 0.0);
+                mark = step(far, vec4(path));
+
+                // The light in the heart of the crystal, seen again in every facet.
+                float along = clamp(-dot(p, d), 0.0, path);
+                vec3 miss = p + d * along;
+                float near2 = dot(miss, miss) / (h * h);
+                col += left * mix(uAccent, vec3(1.0), 0.6) * heart * (0.62 / (1.0 + near2 * 22.0) + 0.03);
+
+                p += d * path;
+                n = -normalize(facetNormal(sign(v) * mark, axes));
+                left *= 1.0 - (1.0 - tint) * min(0.27 * path / h, 0.8);
+                side = h - abs(facetPairs(p * axes)) + mark * 9.0;
+                edge = min(min(side.x, side.y), min(side.z, side.w));
+                col += left * mix(uPrimary, vec3(1.0), 0.5) * 0.30 * (1.0 - smoothstep(0.0006, 0.0006 + 2.0 * fine, edge));
+
+                vec3 leaving = refract(d, n, INDEX);
+                if (dot(leaving, leaving) > 0.0 || i == 2) {
+                    if (dot(leaving, leaving) < 0.5) leaving = d;
+                    float cosine = clamp(dot(leaving, -n), 0.0, 1.0);
+                    float kept = 1.0 - cosine;
+                    kept = 0.056 + 0.944 * kept * kept * kept * kept * kept;
+                    col += left * room(turned(back, leaving), 1.0) * (1.0 - kept);
+                    left *= kept;
                 }
-            } else if (best > 4.2) {
-                // Approximate the halo by the distance to the three diamond
-                // cross sections. Each is a line segment in its first quadrant.
-                vec3 t = -o / mix(d, vec3(1e-6), lessThan(abs(d), vec3(1e-6)));
-                vec3 a = abs(o.yzx + d.yzx * t);
-                vec3 b = abs(o.zxy + d.zxy * t);
-                vec3 k = clamp(0.5 * (a - b + size), 0.0, size);
-                vec3 r = a - k;
-                vec3 s = b - (size - k);
-                vec3 d2 = r * r + s * s;
-                float halo = sqrt(min(d2.x, min(d2.y, d2.z)));
-                closest = min(closest, halo * mix(0.86, 1.0, shard));
+                if (max(left.r, max(left.g, left.b)) < 0.02) break;
+                d = reflect(d, n);
             }
+            return mix(col, lineCol, line * 0.85);
+        }
+
+        // Three beams at once: a bright middle and a wide faint glow.
+        vec3 beams(vec3 x) {
+            x *= x;
+            return 0.40 / (1.0 + x * 7.0) + 0.60 / (1.0 + x * (0.9 + 0.35 * x));
         }
 
         void main() {
             float t = uTime * 0.72;
             vec2 pBase = toCentered(vUv);
             vec2 par = uParallax * 0.14;
+            float pixel = 1.0 / (min(uResolution.x, uResolution.y) * max(uZoom, 0.35));
 
-            // Frame crystal high in the upper third above Gallery title & beneath lock-screen clock
+            // The crystal hangs in the upper third, below the clock and above the icons.
             vec2 screenP = pBase - vec2(0.0, 0.34);
-            vec3 ro = vec3(par.x * 0.22, par.y * 0.18, 2.05);
-            vec3 rd = normalize(vec3(screenP, -1.72));
+            float far = length(screenP);
+            vec3 rd = vec3(screenP, -1.72);
+            float inverse = inversesqrt(dot(rd, rd));
+            rd *= inverse;
 
-            // Deep obsidian void with radiant spectral caustic beams fanning outward from crystal
+            // Beams that leave the crystal, with a little dust drifting through them.
+            vec4 haze = noise4(pBase * 4.3 + vec2(t * 0.05, -t * 0.035));
+            float fade = exp(-far * 1.4);
             vec3 col = uBg * 0.55;
-            float backHalo = exp(-length(screenP) * 2.8);
-            col += mix(uSecondary, uPrimary, 0.5 + 0.5 * sin(screenP.x * 2.5 + t * 0.4)) * backHalo * 0.38;
-            float beam1 = exp(-abs(screenP.x * 0.56 + screenP.y * 0.83 + sin(t * 0.35) * 0.05) * 10.5) * exp(-length(screenP) * 1.35);
-            float beam2 = exp(-abs(screenP.x * 0.78 - screenP.y * 0.62 - 0.04) * 13.0) * exp(-length(screenP) * 1.55);
-            float beam3 = exp(-abs(screenP.y) * 32.0) * exp(-abs(screenP.x) * 2.6);
-            col += uPrimary * beam1 * 0.40 + uAccent * beam2 * 0.30 + mix(uSecondary, vec3(1.0), 0.35) * beam3 * 0.32;
+            col += mix(uSecondary, uPrimary, 0.5 + 0.5 * sin(screenP.x * 2.5 + t * 0.4)) * fade * fade * (0.40 + 0.18 * haze.g);
+            vec3 beam = beams(vec3(screenP.x * 0.56 + screenP.y * 0.83 + sin(t * 0.35) * 0.05, screenP.x * 0.78 - screenP.y * 0.62 - 0.04, screenP.y) * vec3(10.5, 13.0, 32.0));
+            col += (uPrimary * beam.x * 0.40 + uAccent * beam.y * 0.28 + mix(uSecondary, vec3(1.0), 0.35) * beam.z * 0.30) * fade * (0.70 + 0.60 * haze.r);
 
-            // Reject rays outside the complete cluster before testing individual crystals.
-            float b = dot(ro, rd);
-            float c = dot(ro, ro) - 0.68 * 0.68;
-            float disc = b * b - c;
-            float closestDist = 9.0;
-            float hitShard = 0.0;
-            float dist = 9.0;
-            vec3 n = vec3(0.0);
-            if (disc > 0.0) {
-                mat3 scale = mat3(1.18,0,0, 0,0.74,0, 0,0,1.18);
-                mat3 hero = scale * rotateXY(sin(t * 0.28) * 0.14 + uParallax.y * 0.35)
-                                  * rotateXZ(t * 0.36 + uParallax.x * 0.75);
-                crystal(ro - vec3(0.0, sin(t * 0.85) * 0.038, 0.0), rd, hero, 0.33,
-                        0.0, dist, closestDist, n, hitShard);
-
-                for (int i = 0; i < 3; i++) {
-                    float fi = float(i);
-                    float a = t * (0.48 + fi * 0.11) + fi * 2.094395;
-                    float rad = 0.44 + sin(t * 0.55 + fi * 1.7) * 0.04;
-                    vec3 center = vec3(cos(a) * rad, sin(a * 1.3 + fi) * 0.17, sin(a) * rad * 0.50);
-                    mat3 spin = rotateYZ(t * 0.75 - fi) * rotateXZ(t * 1.1 + fi);
-                    crystal(ro - center, rd, spin, 0.056 + fi * 0.010,
-                            1.0, dist, closestDist, n, hitShard);
-                }
+            vec3 hit = vec3(9.0, 0.0, 0.0);
+            float angle = pixel * inverse;
+            if (far < 0.57) {
+                meet(rd, vPlace0, vTurn0, TALL, 0.455, 0.0, angle, hit);
+                meet(rd, vPlace1, vTurn1, EVEN, 0.062, 1.0, angle, hit);
+                meet(rd, vPlace2, vTurn2, EVEN, 0.072, 2.0, angle, hit);
+                meet(rd, vPlace3, vTurn3, EVEN, 0.082, 3.0, angle, hit);
+            }
+            if (hit.y > 0.0) {
+                vec3 body;
+                if (hit.z < 0.5) body = crystal(rd, vPlace0, vTurn0, TALL, hit.x, angle, 1.0);
+                else if (hit.z < 1.5) body = crystal(rd, vPlace1, vTurn1, EVEN, hit.x, angle, 0.25);
+                else if (hit.z < 2.5) body = crystal(rd, vPlace2, vTurn2, EVEN, hit.x, angle, 0.25);
+                else body = crystal(rd, vPlace3, vTurn3, EVEN, hit.x, angle, 0.25);
+                col = mix(col, body, hit.y);
             }
 
-            // Soft luminous halo hugging the crystal perimeter
-            col += mix(uPrimary, uSecondary, 0.45) * exp(-closestDist * 18.0) * 0.28;
-
-            float edgeLine = clamp(length(fwidth(n)) * 2.2, 0.0, 1.0);
-            if (dist < 4.2) {
-                vec3 p = ro + rd * dist;
-                vec3 v = -rd;
-                vec3 l1 = normalize(vec3(-0.72 + uParallax.x * 0.55, 0.82 + uParallax.y * 0.4, 0.82));
-                vec3 l2 = normalize(vec3(0.85 - uParallax.x * 0.45, -0.45, 0.65));
-
-                float fresnel = pow(max(1.0 - max(dot(n, v), 0.0), 0.0), 2.1);
-                float spec1 = pow(max(dot(reflect(-l1, n), v), 0.0), 72.0);
-                float spec2 = pow(max(dot(reflect(-l2, n), v), 0.0), 48.0);
-
-                // Spectral rainbow dispersion across each facet reflection angle
-                vec3 refDir = reflect(rd, n);
-                float disp = dot(refDir, vec3(0.58, 0.62, -0.53));
-                vec3 prismCol = mix(uPrimary, uSecondary, smoothstep(-0.65, 0.25, disp));
-                prismCol = mix(prismCol, uAccent, smoothstep(0.12, 0.88, disp));
-
-                // Deep jewel smoked glass base + radiant inner core heart + crisp glowing facet edges
-                float coreGlow = exp(-length(p.xy) * 5.6) * (1.0 - hitShard * 0.3);
-                float innerFace = 0.5 + 0.5 * dot(n, normalize(vec3(sin(t), cos(t * 0.8), 0.5)));
-                float facetRim = smoothstep(0.28, 0.82, edgeLine);
-
-                col = uBg * 0.28
-                    + mix(uSecondary * 0.45, prismCol * 0.52, innerFace) * 0.36
-                    + prismCol * fresnel * 1.15
-                    + mix(uAccent, vec3(1.0), 0.6) * coreGlow * 0.88
-                    + vec3(1.0, 0.99, 0.96) * spec1 * 1.55
-                    + uPrimary * spec2 * 0.95
-                    + mix(prismCol, vec3(1.0), 0.55) * facetRim * 0.92;
-            }
-
-            // Crisp floating stardust specks around the monolith
-            vec2 su = (pBase + par * 0.55) * 6.5;
-            su.y -= uTime * 0.06;
-            vec2 sid = floor(su);
-            vec2 sgv = fract(su) - 0.5;
-            float sn = hash21(sid + 11.7);
-            if (sn > 0.80) {
-                float sd = length(sgv - (vec2(hash21(sid + 3.0), hash21(sid + 9.0)) - 0.5) * 0.5);
-                float tw = 0.5 + 0.5 * sin(uTime * 1.8 + sn * 30.0);
-                col += mix(uAccent, uPrimary, fract(sn * 7.0)) * exp(-sd * 44.0) * tw * 0.82;
+            // Dust close to us, rising slowly.
+            vec2 rising = (pBase + par * 0.55) * 6.5;
+            rising.y -= uTime * 0.06;
+            vec2 cell = floor(rising);
+            vec4 rnd = cellRandom(cell + vec2(11.0, 7.0));
+            if (rnd.w > 0.80) {
+                float d = length(rising - cell - 0.5 - (rnd.xy - 0.5) * 0.6) / 6.5;
+                float size = max(0.0014, 0.7 * pixel);
+                float light = exp(-0.5 * d * d / (size * size)) * 1.4 + 0.22 * exp(-d * 190.0);
+                col += mix(uAccent, uPrimary, rnd.x) * light * (0.5 + 0.5 * sin(uTime * 1.8 + rnd.z * 6.2831853));
             }
 
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.95;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
-    """.trimIndent()
+    """)
 
     /**
      * 4. Neon Rain: Rainy Window Glass Refracting Soft City Bokeh
      * Atmospheric cozy cyber-noir: glowing out-of-focus neon city bokeh orbs viewed through
      * dark steamed glass with animated sliding raindrops that refract the city lights!
      */
-    val NEON_RAIN_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        vec3 cityBokeh(vec2 uv, float t) {
-            vec3 bg = mix(uBg * 0.55, mix(uBg, uSecondary * 0.22, 0.55), smoothstep(-0.25, 0.85, uv.y));
-            // Misty nocturnal city horizon glow
-            float horizon = exp(-abs(uv.y - 0.14) * 3.2);
-            bg += mix(uPrimary, uSecondary, 0.55) * horizon * 0.20;
-            float streak = pow(max(0.5 + 0.5 * sin(uv.x * 5.2 + 0.7), 0.0), 5.0);
-            bg += mix(uPrimary, uAccent, 0.45) * streak * smoothstep(0.65, -0.45, uv.y) * 0.14;
+    internal val NEON_RAIN_SOFT = SoftLayer(4, compose("""
+        // The city behind the glass is out of focus everywhere, so a sixteenth of the pixels is enough.
 
-            // Rich, lush out-of-focus neon city bokeh discs clustered like a real telephoto lens at night
-            vec3 bokeh = vec3(0.0);
-            for (int i = 0; i < 18; i++) {
-                float fi = float(i);
-                float bx = (hash21(vec2(fi * 1.37, 2.91)) - 0.5) * 1.12;
-                float by = (hash21(vec2(fi * 4.13, 8.77)) - 0.5) * 1.15 + 0.22;
-                float size = 0.068 + hash21(vec2(fi, 5.2)) * 0.135;
-                vec2 drift = vec2(sin(t * 0.18 + fi) * 0.016, cos(t * 0.14 + fi * 1.4) * 0.014);
-                float d = length(uv - (vec2(bx, by) + drift));
-                float disc = smoothstep(size, size * 0.12, d);
-                float edge = (d / size - 0.84) * 12.5;
-                float rim = exp(-edge * edge) * 0.35;
-                float sel = fract(fi * 0.38196);
-                vec3 c = (sel < 0.36) ? uPrimary : ((sel < 0.68) ? uAccent : uSecondary);
-                float pulse = 0.72 + 0.28 * sin(t * (0.45 + fract(fi * 0.7) * 0.7) + fi * 2.1);
-                bokeh += c * (disc * 0.42 + rim * 0.26) * pulse;
-            }
-            return bg + bokeh;
+        // One street light far out of focus: an even disc with a slightly brighter rim.
+        vec3 lamp(vec2 uv, vec2 place, float size, float id, vec3 tint) {
+            float t = uTime * 0.62;
+            vec2 drift = vec2(sin(t * 0.18 + id) * 0.016, cos(t * 0.14 + id * 1.4) * 0.014);
+            float d = length(uv - place - drift) / size;
+            float disc = 1.0 - smoothstep(0.84, 1.03, d);
+            float rim = (d - 0.90) * 12.0;
+            float haze = 1.0 / (1.0 + d * d * d * d);
+            float pulse = 0.72 + 0.28 * sin(t * (0.45 + fract(id * 0.7) * 0.7) + id * 2.1);
+            return tint * (disc * (0.36 - 0.15 * d * d) + 0.09 * exp(-rim * rim) + 0.035 * haze) * pulse;
         }
 
-        // Returns vec3(refractX, refractY, dropCoverage) for solid glassy raindrops (no hollow rings!)
-        vec3 dropLayer(vec2 uv, float t, float scale, float speed) {
-            vec2 a = vec2(scale * 1.25, scale * 0.62);
-            vec2 st = uv * a;
-            st.y += t * speed;
-            vec2 id = floor(st);
-            vec2 gv = fract(st) - 0.5;
-            float n = hash21(id);
-            float tLocal = t * speed + n * 6.28318;
-            float y = -sin(tLocal + sin(tLocal + sin(tLocal) * 0.45)) * 0.38;
-            float x = (n - 0.5) * 0.72 + sin(gv.y * 7.0 + n * 19.0) * 0.07;
-            vec2 p = gv - vec2(x, y);
-            // Smooth teardrop falling head
-            float dMain = length(p * vec2(1.0, 0.72));
-            float mainDrop = smoothstep(0.115, 0.02, dMain);
-            // Trailing spherical beads left above the sliding head
-            vec2 trailCell = vec2(gv.x - x, fract(gv.y * 4.5 + n * 3.0) - 0.5);
-            float trailZone = smoothstep(y, y + 0.05, gv.y) * smoothstep(0.50, 0.04, gv.y - y);
-            float beadMask = smoothstep(0.058, 0.012, length(trailCell * vec2(1.0, 0.52))) * trailZone;
-            float cov = clamp(max(mainDrop, beadMask * 0.85), 0.0, 1.0);
-            vec2 lensOffset = p * mainDrop * 1.9 + trailCell * beadMask * 1.05;
-            return vec3(lensOffset, cov);
+        void main() {
+            vec2 uv = toCentered(vUv) + uParallax * 0.049;
+            float t = uTime * 0.62;
+
+            vec3 light = mix(uBg * 0.55, mix(uBg, uSecondary * 0.22, 0.55), smoothstep(-0.25, 0.85, uv.y));
+            light += mix(uPrimary, uSecondary, 0.55) * exp(-abs(uv.y - 0.14) * 3.2) * 0.20;
+
+            // The lights again in the wet street, drawn out towards us and broken up by the ripples.
+            float street = 1.0 - smoothstep(-0.55, 0.30, uv.y);
+            if (street > 0.0) {
+                float depth = 1.0 / (0.55 - uv.y);
+                float ripple = noise(vec2(uv.x * 5.0, depth * 26.0 + t * 0.55)) + 0.5 * noise(vec2(uv.x * 11.0 + 7.0, depth * 61.0 + t * 0.90));
+                float x = uv.x + (ripple - 0.75) * 0.05;
+                vec3 lane = mix(uPrimary, uAccent, 0.45) * exp(-(x - 0.17) * (x - 0.17) * 60.0)
+                    + uPrimary * 0.7 * exp(-(x + 0.18) * (x + 0.18) * 160.0) + uSecondary * 0.8 * exp(-(x - 0.46) * (x - 0.46) * 90.0);
+                light += lane * street * (0.05 + 0.13 * ripple);
+            }
+
+            light += lamp(uv, vec2(-0.543, 0.548), 0.198, 0.0, uPrimary);
+            light += lamp(uv, vec2(-0.464, 0.088), 0.144, 1.0, uAccent);
+            light += lamp(uv, vec2(0.181, 0.072), 0.137, 2.0, uSecondary);
+            light += lamp(uv, vec2(-0.480, 0.243), 0.130, 3.0, uPrimary);
+            light += lamp(uv, vec2(-0.217, 0.342), 0.153, 4.0, uAccent);
+            light += lamp(uv, vec2(0.055, 0.683), 0.110, 5.0, uSecondary);
+            light += lamp(uv, vec2(-0.311, 0.377), 0.157, 6.0, uPrimary);
+            light += lamp(uv, vec2(0.220, 0.573), 0.145, 7.0, uAccent);
+            light += lamp(uv, vec2(-0.176, -0.253), 0.100, 8.0, uPrimary);
+            light += lamp(uv, vec2(0.300, 0.246), 0.138, 9.0, uAccent);
+            light += lamp(uv, vec2(0.515, -0.345), 0.194, 10.0, uSecondary);
+            light += lamp(uv, vec2(-0.316, 0.612), 0.071, 11.0, uPrimary);
+            light += lamp(uv, vec2(0.495, 0.328), 0.093, 12.0, uAccent);
+            light += lamp(uv, vec2(0.269, 0.134), 0.128, 13.0, uSecondary);
+            light += lamp(uv, vec2(0.518, 0.782), 0.160, 14.0, uPrimary);
+            light += lamp(uv, vec2(0.463, -0.014), 0.145, 15.0, uSecondary);
+            light += lamp(uv, vec2(0.100, 0.386), 0.169, 16.0, uPrimary);
+            light += lamp(uv, vec2(0.535, 0.534), 0.098, 17.0, uAccent);
+            fragColor = vec4(light, 1.0);
+        }
+    """))
+
+    val NEON_RAIN_FRAG = compose("""
+        uniform mediump sampler2D uSoft;
+
+        const float TAU = 6.28318530;
+
+        // Of all drops the pixel could belong to, the nearest is kept: place in the drop (its rim is at length 1),
+        // radius on screen, distance from its middle in such radii.
+        void keep(vec2 q, float radius, inout vec4 drop) {
+            float d = length(q);
+            if (d < drop.w) drop = vec4(q, radius, d);
+        }
+
+        // Fine drops that sit still.
+        void resting(vec2 uv, float scale, float size, float share, vec2 seed, inout vec4 drop) {
+            vec2 g = uv * scale;
+            vec2 cell = floor(g);
+            vec4 rnd = cellRandom(cell + seed);
+            if (rnd.w > share) return;
+            float radius = size * (0.40 + 0.60 * rnd.z * rnd.z);
+            vec2 q = (g - cell - 0.5 - (rnd.xy - 0.5) * 0.52) / (scale * radius);
+            q += 0.16 * vec2(q.y, -q.x * q.x) * (rnd.y - 0.3);
+            keep(q, radius, drop);
+        }
+
+        // Where a drop runs down the glass, in cells from the middle of its column.
+        float track(float y, float start, float phase) {
+            return start + sin(y * 19.0 + phase) * 0.045 + sin(y * 43.0 + phase * 2.0) * 0.012;
+        }
+
+        // Drops that stick, slip and leave a line of small ones behind.
+        void sliding(vec2 uv, float t, float scale, vec2 seed, inout vec4 drop) {
+            vec2 cells = vec2(scale * 1.25, scale * 0.62);
+            vec2 g = uv * cells + vec2(0.0, t);
+            vec2 cell = floor(g);
+            vec2 at = g - cell - 0.5;
+            vec4 rnd = cellRandom(cell + seed);
+            float start = (rnd.x - 0.5) * 0.60;
+            if (abs(at.x - start) > 0.26) return;
+            float phase = rnd.y * TAU;
+            float move = t + rnd.x * TAU;
+            float y = -sin(move + sin(move + sin(move) * 0.45)) * 0.38;
+            float radius = 0.115 / cells.x * (0.72 + 0.36 * rnd.z);
+
+            float x = track(uv.y + (y - at.y) / cells.y, start, phase);
+            vec2 q = vec2(at.x - x, at.y - y) / (cells * radius);
+            // Drawn out at the top, round at the bottom.
+            float up = max(q.y, 0.0);
+            q = vec2(q.x * (1.0 + 0.12 * up), q.y * (q.y > 0.0 ? 0.66 : 0.92));
+            keep(q, radius, drop);
+
+            // The small ones stay where they are on the glass and dry up.
+            float row = uv.y * cells.y * 7.0;
+            float id = floor(row);
+            float along = at.y + (id + 0.5 - row) / 7.0;
+            float behind = along - y;
+            float left = smoothstep(0.10, 0.16, behind) * (1.0 - smoothstep(0.16, 0.62, behind)) * (1.0 - smoothstep(0.30, 0.46, along));
+            if (left > 0.05) {
+                float odd = fract(id * 0.618 + rnd.w);
+                float small = radius * left * (0.22 + 0.26 * odd);
+                float middle = track((id + 0.5) / (cells.y * 7.0), start, phase) + (fract(id * 0.382 + rnd.z) - 0.5) * 0.05;
+                keep(vec2((at.x - middle) / cells.x, (row - id - 0.5) / (cells.y * 7.0)) / small, small, drop);
+            }
         }
 
         void main() {
             float t = uTime * 0.62;
             vec2 pBase = toCentered(vUv);
-            vec2 par = uParallax * 0.14;
+            float zoom = max(uZoom, 0.35);
+            float side = min(uResolution.x, uResolution.y);
+            float pixel = 1.0 / (side * zoom);
 
-            // Fine delicate rain mist beads across the glass pane
-            vec2 fg = pBase * 15.0;
-            vec2 fid = floor(fg);
-            vec2 fgv = fract(fg) - 0.5;
-            float fn = hash21(fid + 21.7);
-            vec2 foff = (vec2(hash21(fid + 3.1), hash21(fid + 7.9)) - 0.5) * 0.52;
-            vec2 fp = fgv - foff;
-            float fd = length(fp);
-            float staticDrop = (fn > 0.70) ? smoothstep(0.19, 0.03, fd) : 0.0;
-            float staticGlint = (fn > 0.70) ? exp(-length(fp - vec2(-0.045, 0.05)) * 24.0) * staticDrop : 0.0;
+            vec4 drop = vec4(0.0, 0.0, 1.0, 9.0);
+            resting(pBase, 34.0, 0.0042, 0.34, vec2(77.0, 140.0), drop);
+            resting(pBase, 15.0, 0.0105, 0.30, vec2(21.0, 8.0), drop);
+            sliding(pBase + vec2(1.72, 0.5), t * 0.85 * 0.16, 7.0, vec2(190.0, 33.0), drop);
+            sliding(pBase + vec2(0.31, 0.0), t * 0.24, 4.4, vec2(5.0, 101.0), drop);
 
-            vec3 d1 = dropLayer(pBase + vec2(0.31, 0.0), t, 4.4, 0.24);
-            vec3 d2 = dropLayer(pBase + vec2(1.72, 0.5), t * 0.85, 7.0, 0.16);
-            vec2 refractVec = d1.xy * 0.24 + d2.xy * 0.14 + fp * staticDrop * 0.04;
-            float dropCov = clamp(max(max(d1.z, d2.z * 0.85), staticDrop * 0.65), 0.0, 1.0);
-
-            // Fold the two exposure-weighted samples into one lens displacement.
-            // The background varies slowly over a droplet, so keep the first-order
-            // refraction and avoid a second 18-light pass through wet pixels.
-            vec2 bgUv = pBase + par * 0.35;
-            float exposure = mix(0.85, 1.48, dropCov);
-            vec2 lens = refractVec * (1.15 * 1.48 * dropCov / exposure);
-            vec3 col = cityBokeh(bgUv - lens, t) * exposure;
-
-            // Clean top-left wet specular pearl highlights (glassy dome look)
-            float glint1 = exp(-length(d1.xy - vec2(-0.04, 0.05)) * 18.0) * d1.z;
-            float glint2 = exp(-length(d2.xy - vec2(-0.03, 0.04)) * 22.0) * d2.z;
-            col += mix(uPrimary, vec3(1.0), 0.72) * (glint1 * 0.42 + glint2 * 0.28 + staticGlint * 0.24);
+            vec3 col = texture(uSoft, vUv).rgb * 0.85;
+            float soft = 1.2 * pixel / drop.z;
+            float cover = 1.0 - smoothstep(1.0 - soft, 1.0 + 0.4 * soft, drop.w);
+            // Each drop darkens the glass just around it.
+            col *= 1.0 - 0.38 * exp(-3.0 * max(drop.w - 1.0, 0.0));
+            if (cover > 0.0) {
+                // A drop is a small strong lens: it shows the street upside down, dark towards its rim.
+                vec2 q = drop.xy;
+                float r2 = min(dot(q, q), 1.0);
+                vec2 look = q * (0.55 + 0.45 * r2) * (drop.z * 13.0 + 0.02);
+                vec3 inside = textureLod(uSoft, vUv - look * zoom * side / uResolution, 0.0).rgb;
+                inside *= 1.75 * (1.0 - 0.80 * r2 * r2);
+                vec2 shine = q - vec2(-0.34, 0.40);
+                vec3 pearl = mix(uPrimary, vec3(1.0), 0.72);
+                inside += pearl * (0.75 * exp(-26.0 * dot(shine, shine)) + 0.045 * (1.0 - r2));
+                // Light gathers at the lower rim.
+                float low = max(dot(q, vec2(0.42, -0.90)), 0.0);
+                inside += mix(pearl, uAccent, 0.35) * 0.30 * low * low * low * (1.0 - smoothstep(0.80, 1.0, r2));
+                col = mix(col, inside, cover);
+            }
 
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.9;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
-    """.trimIndent()
+    """)
 
     /**
      * 5. Gilded Kintsugi: Sculpted Dark Volcanic Obsidian Veined with Molten Gold
      * Luxury horology / dark marble aesthetic: cracked organic basalt reliefs illuminated by
      * traveling molten-gold veins, PBR specular sheen following phone tilt, and subtle rising embers.
      */
-    val KINTSUGI_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
-        // Voronoi cell distance returning (edge distance, cell id hash) for razor organic porcelain fractures
-        vec2 voronoiEdge(vec2 x) {
-            vec2 n = floor(x);
-            vec2 f = fract(x);
-            vec2 mg, mr;
-            float md = 8.0;
-            float cid = 0.0;
-            for (int j = -1; j <= 1; j++) {
-                for (int i = -1; i <= 1; i++) {
-                    vec2 g = vec2(float(i), float(j));
-                    vec2 o = vec2(hash21(n + g + 1.1), hash21(n + g + 5.7));
-                    vec2 r = g + o - f;
-                    float d = dot(r, r);
-                    if (d < md) {
-                        md = d;
-                        mr = r;
-                        mg = g;
-                        cid = hash21(n + g + 19.3);
+    internal val KINTSUGI_MAP = SceneMaps.map(1024, 1024, body = """
+        // A slab of black stone, broken and mended with gold. R: distance to the edge of the gold, G and B: slope of the
+        // surface, A: hairline cracks and gold dust. The tile holds 5 x 6 shards.
+
+        const vec2 SHARDS = vec2(5.0, 6.0);
+
+        // x = distance to the nearest crack, rounded where cracks meet as a liquid would, y = random number of the shard.
+        vec2 shards(vec2 p, vec2 period, float seed, float sharp) {
+            vec2 i = floor(p);
+            vec2 f = p - i;
+            vec2 toNear = vec2(8.0);
+            vec2 near = vec2(0.0);
+            float id = 0.0;
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    vec2 g = vec2(float(x), float(y));
+                    vec3 rnd = cellRand(i + g, period, seed);
+                    vec2 r = g + 0.12 + 0.76 * rnd.xy - f;
+                    if (dot(r, r) < dot(toNear, toNear)) {
+                        toNear = r;
+                        near = g;
+                        id = rnd.z;
                     }
                 }
             }
-            md = 8.0;
-            for (int j = -1; j <= 1; j++) {
-                for (int i = -1; i <= 1; i++) {
-                    vec2 g = mg + vec2(float(i), float(j));
-                    vec2 o = vec2(hash21(n + g + 1.1), hash21(n + g + 5.7));
-                    vec2 r = g + o - f;
-                    if (dot(mr - r, mr - r) > 1e-5) {
-                        md = min(md, dot(0.5 * (mr + r), normalize(r - mr)));
-                    }
+            float sum = 0.0;
+            for (int y = -2; y <= 2; y++) {
+                for (int x = -2; x <= 2; x++) {
+                    vec2 g = near + vec2(float(x), float(y));
+                    vec2 r = g + 0.12 + 0.76 * cellRand(i + g, period, seed).xy - f;
+                    vec2 way = r - toNear;
+                    if (dot(way, way) > 1e-4) sum += exp(-sharp * dot(0.5 * (toNear + r), normalize(way)));
                 }
             }
-            return vec2(md, cid);
+            return vec2(-log(sum) / sharp, id);
+        }
+
+        vec2 bend(vec2 uv) {
+            vec2 p = uv * SHARDS;
+            return p + 0.26 * vec2(tileNoise(p, SHARDS, 31.0), tileNoise(p, SHARDS, 32.0))
+                + 0.070 * vec2(tileNoise(p * 3.0, SHARDS * 3.0, 33.0), tileNoise(p * 3.0, SHARDS * 3.0, 34.0))
+                + 0.022 * vec2(tileNoise(p * 9.0, SHARDS * 9.0, 35.0), tileNoise(p * 9.0, SHARDS * 9.0, 36.0));
+        }
+
+        // x = height of the stone, y = height of the gold, z = distance to the edge of the gold, all in shards. w = random number of the shard.
+        vec4 slab(vec2 uv) {
+            vec2 s = shards(bend(uv), SHARDS, 5.0, 30.0);
+            float width = 0.024 + 0.014 * tileNoise(uv * SHARDS * 2.0, SHARDS * 2.0, 41.0) + 0.006 * tileNoise(uv * SHARDS * 13.0, SHARDS * 13.0, 42.0);
+            float edge = s.x - width;
+
+            // Old lava: broad swells, shallow flakes and a fine skin. The rim of every shard is worn round.
+            float swell = 0.16 * tileFbm(uv, SHARDS, 3, 0.5, 51.0);
+            float flakes = tileCells(uv + 0.012 * tileNoise(uv * SHARDS * 5.0, SHARDS * 5.0, 58.0), SHARDS * 4.0, 52.0).x;
+            float stone = swell + 0.012 * flakes + 0.0045 * tileFbm(uv, SHARDS * 18.0, 3, 0.6, 55.0);
+            stone -= 0.030 * exp(-max(edge, 0.0) / 0.030);
+
+            // The bead of gold goes on falling a little beyond its edge, so that its rim has the right slope.
+            float across = clamp(s.x / width, 0.0, 1.6);
+            float bead = 0.014 * (1.0 - across * across * across) + 0.0020 * tileFbm(uv, SHARDS * 12.0, 3, 0.7, 61.0) * max(1.0 - across * across, 0.0);
+            return vec4(stone, bead, edge, s.y);
+        }
+
+        // Fine cracks run through some of the shards.
+        float hairlines(vec2 uv) {
+            float d = shards(bend(uv) * 2.0 + 0.37, SHARDS * 2.0, 71.0, 80.0).x;
+            return exp(-d * d / 0.00013) * smoothstep(-0.05, 0.35, tileNoise(uv * SHARDS, SHARDS, 73.0));
         }
 
         void main() {
-            float t = uTime * 0.42;
+            vec2 dx = vec2(1.0 / 1024.0, 0.0);
+            vec4 here = slab(vUv);
+            vec4 right = slab(vUv + dx.xy);
+            vec4 up = slab(vUv + dx.yx);
+            float hair = hairlines(vUv);
+            vec2 perStep = SHARDS / 1024.0;
+            vec2 stone = (vec2(right.x, up.x) - here.x + 0.004 * (vec2(hairlines(vUv + dx.xy), hairlines(vUv + dx.yx)) - hair)) / perStep;
+            vec2 gold = (vec2(right.y, up.y) - here.y) / perStep;
+            // No two shards were set at quite the same angle.
+            stone += 0.24 * (fract(here.w * vec2(13.0, 37.0)) - 0.5);
+            vec2 slope = mix(gold, stone, smoothstep(0.004, 0.011, here.z));
+            vec2 n = -slope / sqrt(1.0 + dot(slope, slope));
+
+            vec3 grain = tileCells(vUv, SHARDS * 38.0, 81.0);
+            float dust = exp(-grain.x * grain.x / 0.045) * step(1.0 - 0.28 * exp(-max(here.z, 0.0) / 0.035), grain.z) * smoothstep(0.010, 0.022, here.z);
+            fragColor = vec4(sat((here.z + 0.04) / 0.30), 0.5 + 0.5 * n, sat(max(hair, dust)));
+        }
+    """)
+
+    val KINTSUGI_VERT = AetherShaders.vertex("""
+        flat out vec3 vHalfway;   // slope of the surface that mirrors the lamp
+
+        void main() {
+            vUv = aPos * 0.5 + 0.5;
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            vec3 lamp = normalize(vec3(-0.55 + uParallax.x * 0.72, 0.65 + uParallax.y * 0.55, 0.62));
+            vHalfway = normalize(lamp + vec3(0.0, 0.0, 1.0));
+        }
+    """)
+
+    val KINTSUGI_FRAG = AetherShaders.COMMON_HEADER + "\n" + """
+        uniform highp sampler2D uBake;
+        flat in vec3 vHalfway;
+
+        const float TAU = 6.28318530;
+
+        void main() {
             vec2 pBase = toCentered(vUv);
             vec2 p = pBase + uParallax * 0.08;
+            float pixel = 1.0 / (min(uResolution.x, uResolution.y) * max(uZoom, 0.35));
 
-            // Gentle domain warp bends geometric cracks into organic sculptural marble rivers
-            vec2 warp = vec2(
-                fbm4(p * 2.2 + vec2(1.4, 3.7)),
-                fbm4(p * 2.2 + vec2(6.2, 1.9))
-            ) - 0.5;
-            vec2 wp = p * 2.7 + warp * 0.85;
+            vec4 slab = texture(uBake, p * 2.7 / vec2(5.0, 6.0));
+            float edge = (slab.r * 0.30 - 0.04) / 2.7;
+            vec3 n = vec3(slab.gb * 2.0 - 1.0, 0.0);
+            n.z = sqrt(max(1.0 - dot(n.xy, n.xy), 0.05));
+            vec3 hot = mix(uAccent, vec3(1.0, 0.97, 0.88), 0.35);
 
-            vec2 vor = voronoiEdge(wp);
-            float edge = vor.x;
-            float cellId = vor.y;
+            // Polished stone mirrors a large soft window and, on its flakes, the lamp.
+            vec2 mirrored = n.xy * 1.7 + p * 0.55 - vec2(-0.30, 0.42) - uParallax * 0.35;
+            float glint = max(dot(n, vHalfway), 0.0);
+            vec3 col = uBg * 0.7 + mix(uSecondary, vec3(1.0), 0.45) * (0.060 * exp(-3.2 * dot(mirrored, mirrored)) + 0.10 * pow(glint, 60.0));
+            col *= smoothstep(-0.002, 0.012, edge);
 
-            // Volcanic obsidian stone relief with fine mineral grain
-            float grain = fbm4(p * 8.5 + warp * 1.4);
-            vec3 stoneNormal = normalize(vec3(
-                (grain - 0.5) * 0.48 + (cellId - 0.5) * 0.22,
-                (fbm4(p * 8.5 + vec2(0.05, 0.0)) - grain) * 2.4 + (fract(cellId * 7.0) - 0.5) * 0.22,
-                1.0
-            ));
-            vec3 lightDir = normalize(vec3(-0.55 + uParallax.x * 0.72, 0.65 + uParallax.y * 0.55, 0.62));
-            vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-            float stoneSpec = pow(max(dot(stoneNormal, halfVec), 0.0), 42.0);
-            float stoneDiff = max(dot(stoneNormal, lightDir), 0.0);
+            // A slow wave of heat runs through the gold and lights the stone beside it.
+            float sweep = 0.5 + 0.5 * sin(p.x * 3.6 + p.y * 2.8 - uTime * 0.777);
+            sweep *= sweep;
+            sweep *= sweep;
+            col += mix(uPrimary, uAccent, 0.3) * exp(-max(edge, 0.0) * 42.0) * (0.015 + 0.20 * sweep);
 
-            vec3 stoneCol = uBg * (0.65 + 0.55 * grain)
-                + uSecondary * stoneDiff * 0.06
-                + mix(uPrimary, vec3(1.0), 0.4) * stoneSpec * 0.16;
-
-            // Molten kintsugi gold seams hugging the Voronoi fractures
-            float vein = 0.0;
-            if (edge < 0.036) {
-                float width = 0.022 + 0.014 * fbm4(wp * 3.1 + 4.0);
-                vein = smoothstep(width, width * 0.22, edge);
-            }
-            float veinHalo = exp(-edge * 18.0);
-            // Traveling shimmering molten pulse sweeping diagonally across the slab
-            float sweep = pow(max(0.5 + 0.5 * sin(p.x * 3.6 + p.y * 2.8 - t * 1.85 + warp.x * 3.2), 0.0), 4.0);
-            float goldSpec = pow(max(dot(normalize(vec3(warp.x, warp.y, 0.9)), halfVec), 0.0), 28.0);
-
-            vec3 goldBase = mix(uSecondary * 0.9, uPrimary, 0.55 + 0.45 * sweep);
-            vec3 goldHot = mix(uAccent, vec3(1.0, 0.97, 0.88), 0.55);
-            vec3 goldCol = mix(goldBase, goldHot, clamp(sweep * 0.85 + goldSpec * 0.75, 0.0, 1.0));
-
-            // Fine secondary hairline fractures (skipped in dark stone valleys & inside solid gold veins!)
-            float hairline = 0.0;
-            if (grain > 0.40 && vein < 0.96) {
-                vec2 vorFine = voronoiEdge(wp * 2.15 + vec2(3.1, 7.4));
-                hairline = smoothstep(0.014, 0.002, vorFine.x) * smoothstep(0.4, 0.8, grain);
+            float cover = max(slab.a * 0.85, 1.0 - smoothstep(-0.7 * pixel, 0.7 * pixel, edge));
+            if (cover > 0.004) {
+                // Grains of gold powder catch the light one by one.
+                n = normalize(n + vec3(noise4(mat2(0.80, -0.60, 0.60, 0.80) * p * 330.0).xy - 0.5, 0.0) * 0.17);
+                float shine = max(dot(n, vHalfway), 0.0);
+                float mirror = smoothstep(0.68, 1.0, shine);
+                float fill = max(dot(n, vec3(0.55, -0.62, 0.35)), 0.0);
+                vec3 metal = mix(uSecondary * uPrimary, uPrimary * mix(vec3(1.0), uPrimary, 0.75), smoothstep(0.0, 0.6, mirror));
+                vec3 gold = metal * (0.08 + 1.35 * mirror * mirror + 0.30 * fill * fill) + hot * pow(shine, 70.0) * 0.9;
+                gold = gold * (1.0 + 1.1 * sweep) + mix(uPrimary, hot, 0.4) * sweep * 0.30;
+                col = mix(col, gold, cover);
             }
 
-            vec3 col = stoneCol;
-            col += mix(uPrimary, uAccent, 0.4) * veinHalo * (0.14 + 0.26 * sweep);
-            col += goldCol * hairline * 0.34;
-            col = mix(col, goldCol * (1.05 + 0.55 * sweep), vein);
-
-            // Delicate rising molten spark embers
-            vec2 emUv = (pBase + uParallax * 0.35) * 6.0;
-            emUv.y -= uTime * 0.12;
-            vec2 eid = floor(emUv);
-            vec2 egv = fract(emUv) - 0.5;
-            float en = hash21(eid + 61.8);
-            if (en > 0.84) {
-                vec2 eoff = vec2(sin(uTime * 0.7 + en * 20.0) * 0.22, cos(uTime * 0.5 + en * 14.0) * 0.18);
-                float ed = length(egv - eoff);
-                col += goldHot * exp(-ed * 46.0) * 0.85;
+            // Sparks rise from the heat.
+            vec2 rise = (pBase + uParallax * 0.35) * 6.0;
+            rise.y -= uTime * 0.12;
+            vec2 cell = floor(rise);
+            vec4 rnd = cellRandom(cell + vec2(17.0, 90.0));
+            if (rnd.x > 0.84) {
+                vec2 off = rise - cell - 0.5 - vec2(sin(uTime * 0.7 + rnd.y * TAU) * 0.22, cos(uTime * 0.5 + rnd.z * TAU) * 0.18);
+                float r2 = dot(off, off);
+                col += mix(uPrimary, hot, rnd.w) * (1.1 * exp(-r2 * 4200.0) + 0.10 * exp(-r2 * 420.0)) * (0.35 + 0.65 * rnd.w);
             }
 
             col += applyTouchRipples(toScreenCentered(vUv)) * 0.85;
-
             fragColor = vec4(finalizeColor(col, pBase), 1.0);
         }
     """.trimIndent()

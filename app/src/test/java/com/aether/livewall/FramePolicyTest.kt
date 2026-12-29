@@ -5,6 +5,7 @@ import com.aether.livewall.model.WallpaperKind
 import com.aether.livewall.render.FramePacer
 import com.aether.livewall.render.FramePolicy
 import com.aether.livewall.render.GpuPressure
+import com.aether.livewall.render.PresentClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -86,20 +87,71 @@ class FramePolicyTest {
         assertEquals(120, FramePolicy.thermalLimit(0))
     }
 
+    /** Feeds [seconds] of 60 fps frames, of which every [lateEvery]th is late, and returns the time after them. */
+    private fun GpuPressure.run(from: Long, seconds: Int, lateEvery: Int = 0): Long {
+        var now = from
+        repeat(seconds * 60) { frame ->
+            now += 16_666_667L
+            sample(now, lateEvery > 0 && frame % lateEvery == 0)
+        }
+        return now
+    }
+
     @Test
-    fun sustainedMissesReduceWorkAndRecoveryIsGradual() {
+    fun onlyLastingTroubleShrinksThePicture() {
         val gpu = GpuPressure()
-        gpu.sample(1L, true)
-        repeat(5) { gpu.sample(2L + it, false) }
+        var now = gpu.run(1L, 5)
+        // An app opens: half a second in which nothing is on time.
+        repeat(30) { now += 16_666_667L; gpu.sample(now, true) }
+        now = gpu.run(now, 10)
+        assertEquals("a short hiccup must not be answered", 0, gpu.level)
+        // A frame now and then says nothing either.
+        now = gpu.run(now, 20, lateEvery = 40)
         assertEquals(0, gpu.level)
-        repeat(12) { gpu.sample(10L + it, true) }
+        gpu.settle(now)
+        repeat(60) { now += 16_666_667L; gpu.sample(now, true) }
+        assertEquals("the first moment after appearing does not count", 0, gpu.level)
+    }
+
+    @Test
+    fun recoveryIsGradualAndTriesLessOftenAfterAFailure() {
+        val gpu = GpuPressure()
+        var now = gpu.run(1L, 3, lateEvery = 2)
+        assertEquals(1, gpu.level)
+        now = gpu.run(now, 15)
+        assertEquals("one step stays for a while", 1, gpu.level)
+        now = gpu.run(now, 8)
+        assertEquals(0, gpu.level)
+        // Full size did not work out after all. The next try takes twice as long.
+        now = gpu.run(now, 3, lateEvery = 2)
+        assertEquals(1, gpu.level)
+        now = gpu.run(now, 30)
+        assertEquals(1, gpu.level)
+        now = gpu.run(now, 15)
+        assertEquals(0, gpu.level)
+        gpu.run(now, 60, lateEvery = 2)
         assertEquals(3, gpu.level)
-        gpu.sample(100L, false)
-        gpu.sample(11_000_000_100L, false)
-        assertEquals(3, gpu.level)
-        gpu.sample(12_000_000_100L, false)
-        assertEquals(2, gpu.level)
         gpu.reset()
         assertEquals(0, gpu.level)
+    }
+
+    @Test
+    fun everyFrameAppearsEquallyLongAfterItsRefresh() {
+        val refresh = 8_333_333L
+        val clock = PresentClock()
+        var last = 0L
+        repeat(120) { frame ->
+            val time = 1_000_000_000L + frame * 2L * refresh
+            // Deadlines wander a little around the time the picture needs.
+            val jitter = (frame % 5 - 2) * 200_000L
+            val presents = LongArray(6) { time + (it + 2) * refresh }
+            val deadlines = LongArray(6) { time + (it + 1) * refresh + jitter }
+            val at = clock.pick(time, presents, deadlines, 6, 2 * refresh)
+            assertTrue(at > time)
+            // It may settle once while it gets to know the display.
+            if (frame > 5) assertEquals("frame $frame", 2 * refresh, at - last)
+            last = at
+        }
+        assertEquals("unknown timeline", 0L, clock.pick(1L, LongArray(6), LongArray(6), 0, refresh))
     }
 }

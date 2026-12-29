@@ -1,57 +1,40 @@
 package com.aether.livewall.ui.components
 
-import android.graphics.Bitmap
-import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
+import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -59,327 +42,97 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.util.lerp
 import com.aether.livewall.model.PalettePreset
-import com.aether.livewall.model.WallpaperConfig
-import com.aether.livewall.model.WallpaperKind
-import com.aether.livewall.render.EglRenderThread
-import com.aether.livewall.render.ThumbnailRenderer
+import com.aether.livewall.ui.theme.AetherAccent
 import com.aether.livewall.ui.theme.AetherColors
 import com.aether.livewall.ui.theme.AetherMotion
 import com.aether.livewall.ui.theme.LocalAetherAccent
-import androidx.compose.ui.unit.IntSize
-import com.aether.livewall.render.FramePolicy
-import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlin.math.abs
 
 /**
- * Tactile spring press-compression modifier with subtle haptic feedback.
- */
-fun Modifier.tactilePress(
-    enabled: Boolean = true,
-    pressedScale: Float = 0.962f,
-    haptic: Boolean = true,
-    onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = AetherMotion.tactilePress(),
-        label = "tactileScale"
-    )
-    val haptics = LocalHapticFeedback.current
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-            enabled = enabled
-        ) {
-            if (haptic) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            onClick()
-        }
-}
-
-@Composable
-fun LiveWallpaperSurface(
-    config: WallpaperConfig,
-    modifier: Modifier = Modifier,
-    targetFps: Int = 60,
-    shaderScale: Float = 0.75f,
-    paused: Boolean = false,
-    thermalLimit: Int = 120,
-    interactiveRipples: Boolean = true,
-    swipeOffset: Float = 0.5f,
-    onDragSwipeDelta: ((Float) -> Unit)? = null,
-    onDragMoveDelta: ((Float, Float) -> Unit)? = null
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var renderThread by remember { mutableStateOf<EglRenderThread?>(null) }
-
-    SideEffect {
-        renderThread?.apply {
-            setPausedForPowerSave(paused)
-            updateThermalCapFps(thermalLimit)
-            updateConfig(config)
-            updateTargetFps(targetFps)
-            setSwipeOffset(swipeOffset)
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> renderThread?.setVisible(true)
-                Lifecycle.Event.ON_PAUSE -> renderThread?.setVisible(false)
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            renderThread?.requestStop()
-        }
-    }
-
-    val latestConfig by rememberUpdatedState(config)
-    val latestFps by rememberUpdatedState(targetFps)
-    val latestPaused by rememberUpdatedState(paused)
-    val latestThermal by rememberUpdatedState(thermalLimit)
-    val latestRipples by rememberUpdatedState(interactiveRipples)
-    val latestSwipe by rememberUpdatedState(swipeOffset)
-    val latestMoveDelta by rememberUpdatedState(onDragMoveDelta)
-    val latestSwipeDelta by rememberUpdatedState(onDragSwipeDelta)
-
-    var previewSize by remember { mutableStateOf(IntSize.Zero) }
-    AndroidView(
-        modifier = modifier.onSizeChanged { previewSize = it },
-        // A separate layer lets SurfaceFlinger composite the wallpaper without invalidating the
-        // Compose controls every frame. Only this in-app SurfaceView supports fixed buffers.
-        // WallpaperService holders always keep the system size and use the renderer's FBO.
-        update = { view ->
-            val (w, h) = previewSize
-            if (config.kind == WallpaperKind.SHADER && shaderScale < 1f && w > 0 && h > 0) {
-                val scale = FramePolicy.scale(config.shaderKind, w, h, shaderScale, 0, 120)
-                view.holder.setFixedSize((w * scale).roundToInt().coerceAtLeast(1),
-                    (h * scale).roundToInt().coerceAtLeast(1))
-            } else {
-                view.holder.setSizeFromLayout()
-            }
-        },
-        factory = { context ->
-            var lastMoveRipple = 0L
-            var lastX = 0f
-            var lastY = 0f
-            SurfaceView(context).apply {
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    private var active: EglRenderThread? = null
-
-                    override fun surfaceCreated(holder: SurfaceHolder) = Unit
-
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
-                        if (active != null) {
-                            active?.updateSize(w, h, width, height)
-                            return
-                        }
-                        val thread = EglRenderThread(
-                            windowSurface = holder.surface,
-                            initialWidth = w,
-                            initialHeight = h,
-                            initialConfig = latestConfig,
-                            initialFps = latestFps,
-                            // The view already applied the base scale. Only adapt further under load.
-                            initialShaderScale = 1f,
-                            nameTag = "AetherPreviewGL"
-                        )
-                        thread.updateSize(w, h, width, height)
-                        thread.setVisible(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                        thread.setPausedForPowerSave(latestPaused)
-                        thread.updateThermalCapFps(latestThermal)
-                        thread.setSwipeOffset(latestSwipe)
-                        active = thread
-                        renderThread = thread
-                        thread.start()
-                    }
-
-                    override fun surfaceDestroyed(holder: SurfaceHolder) {
-                        val thread = active ?: return
-                        active = null
-                        if (renderThread === thread) renderThread = null
-                        thread.requestStop()
-                        thread.join()
-                    }
-                })
-
-                setOnTouchListener { _, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            lastX = event.x
-                            lastY = event.y
-                            if (latestMoveDelta == null && latestRipples && latestConfig.touchRipples) {
-                                renderThread?.addRipple(event.x, event.y, 1.0f)
-                                lastMoveRipple = event.eventTime
-                            }
-                            true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            val minDim = minOf(width, height).coerceAtLeast(1).toFloat()
-                            val rawDx = event.x - lastX
-                            val rawDy = event.y - lastY
-                            lastX = event.x
-                            lastY = event.y
-                            val moveCb = latestMoveDelta
-                            if (moveCb != null) {
-                                moveCb(rawDx / minDim, -rawDy / minDim)
-                            } else {
-                                val swipeCb = latestSwipeDelta
-                                if (swipeCb != null) {
-                                    swipeCb(rawDx / width.coerceAtLeast(1))
-                                }
-                                if (latestRipples && latestConfig.touchRipples &&
-                                    event.eventTime - lastMoveRipple > 170L
-                                ) {
-                                    renderThread?.addRipple(event.x, event.y, 0.55f)
-                                    lastMoveRipple = event.eventTime
-                                }
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            }
-        }
-    )
-}
-
-@Composable
-fun WallpaperThumbImage(
-    config: WallpaperConfig,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val palette = PalettePreset.byId(config.paletteId)
-    val key = remember(config) { ThumbnailRenderer.cacheKey(config) }
-    var bitmap by remember(key) { mutableStateOf<Bitmap?>(ThumbnailRenderer.getCached(config)) }
-
-    LaunchedEffect(key) {
-        if (bitmap == null) {
-            val rendered = runInterruptible(Dispatchers.IO) {
-                ThumbnailRenderer.loadOrRender(context, config)
-            }
-            bitmap = rendered
-        }
-    }
-
-    Box(
-        modifier = modifier.background(
-            Brush.linearGradient(
-                listOf(
-                    Color(palette.backgroundHex),
-                    Color(palette.secondaryHex).copy(alpha = 0.45f),
-                    Color(palette.primaryHex).copy(alpha = 0.25f)
-                )
-            )
-        )
-    ) {
-        val current = bitmap
-        if (current != null && !current.isRecycled) {
-            Image(
-                bitmap = current.asImageBitmap(),
-                contentDescription = config.title,
-                alignment = if (config.kind == WallpaperKind.SHADER) BiasAlignment(0f, -0.32f) else Alignment.Center,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-}
-
-/**
- * Spatial Optical Glass card with vertical refractive depth, top specular catch-light
- * rim, and subtle adaptive ambient edge glow harmonized to the selected wallpaper.
+ * Spatial Optical Glass card with vertical refractive depth, a specular catch-light along the top
+ * and a subtle glow in the colours of the selected wallpaper.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 26.dp,
     elevated: Boolean = false,
-    accentTint: Color? = null,
-    borderBrush: Brush? = null,
+    tint: ColorProducer? = null,
+    rim: (CacheDrawScope.() -> Brush)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val accent = LocalAetherAccent.current
-    val effectiveTint = accentTint ?: accent.primary
-    val shape = RoundedCornerShape(cornerRadius)
-    val rimBrush = borderBrush ?: Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = if (elevated) 0.30f else 0.20f),
-            effectiveTint.copy(alpha = if (elevated) 0.22f else 0.12f),
-            Color.White.copy(alpha = 0.05f),
-            accent.secondary.copy(alpha = if (elevated) 0.20f else 0.10f)
-        )
-    )
-    val surfaceTop = if (elevated) Color(0xF013192D) else Color(0xD40D1222)
-    val surfaceBot = if (elevated) Color(0xF20A0D19) else Color(0xD9070A14)
-
     Box(
-        modifier = modifier
-            .clip(shape)
-            .drawWithCache {
-                val baseGrad = Brush.verticalGradient(listOf(surfaceTop, surfaceBot))
-                val cornerGlow = Brush.radialGradient(
-                    colors = listOf(
-                        effectiveTint.copy(alpha = if (elevated) 0.12f else 0.07f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width * 0.18f, 0f),
-                    radius = (size.width * 0.85f).coerceAtLeast(120f)
+        modifier = modifier.drawWithCache {
+            val glow = tint?.invoke() ?: accent.primary
+            val corner = CornerRadius(cornerRadius.toPx())
+            val base = Brush.verticalGradient(
+                if (elevated) listOf(Color(0xF013192D), Color(0xF20A0D19))
+                else listOf(Color(0xD40D1222), Color(0xD9070A14))
+            )
+            val cornerGlow = Brush.radialGradient(
+                colors = listOf(glow.copy(alpha = if (elevated) 0.12f else 0.07f), Color.Transparent),
+                center = Offset(size.width * 0.18f, 0f),
+                radius = (size.width * 0.85f).coerceAtLeast(120f)
+            )
+            val sheen = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                0.22f to Color.White.copy(alpha = if (elevated) 0.32f else 0.20f),
+                0.50f to Color.White.copy(alpha = if (elevated) 0.44f else 0.26f),
+                0.78f to Color.White.copy(alpha = if (elevated) 0.24f else 0.14f),
+                1f to Color.Transparent
+            )
+            val rimBrush = rim?.invoke(this) ?: Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = if (elevated) 0.30f else 0.20f),
+                    glow.copy(alpha = if (elevated) 0.22f else 0.12f),
+                    Color.White.copy(alpha = 0.05f),
+                    accent.secondary.copy(alpha = if (elevated) 0.20f else 0.10f)
                 )
-                val topSheen = Brush.horizontalGradient(
-                    0f to Color.Transparent,
-                    0.22f to Color.White.copy(alpha = if (elevated) 0.32f else 0.20f),
-                    0.50f to Color.White.copy(alpha = if (elevated) 0.44f else 0.26f),
-                    0.78f to Color.White.copy(alpha = if (elevated) 0.24f else 0.14f),
-                    1f to Color.Transparent
+            )
+            val line = 1.dp.toPx()
+            val stroke = Stroke(line)
+            onDrawWithContent {
+                drawRoundRect(base, cornerRadius = corner)
+                drawRoundRect(cornerGlow, cornerRadius = corner)
+                // The rounded corners end where the highlight has faded out.
+                drawRect(sheen, topLeft = Offset(corner.x * 0.5f, 0f), size = Size(size.width - corner.x, 1.35.dp.toPx()))
+                drawContent()
+                drawRoundRect(
+                    rimBrush,
+                    topLeft = Offset(line / 2f, line / 2f),
+                    size = Size(size.width - line, size.height - line),
+                    cornerRadius = CornerRadius(corner.x - line / 2f),
+                    style = stroke
                 )
-                onDrawBehind {
-                    drawRect(baseGrad)
-                    drawRect(cornerGlow)
-                    drawRect(topSheen, topLeft = Offset.Zero, size = Size(size.width, 1.35.dp.toPx()))
-                }
             }
-            .border(BorderStroke(1.dp, rimBrush), shape),
+        },
         content = content
     )
 }
@@ -395,38 +148,25 @@ fun GlowingPrimaryButton(
     icon: AetherIconKind? = null
 ) {
     val accent = LocalAetherAccent.current
-    val shape = RoundedCornerShape(19.dp)
-    val startCol = lerp(accent.primary, Color.White, 0.14f)
-    val midCol = lerp(accent.primary, accent.secondary, 0.52f)
-    val endCol = lerp(accent.secondary, accent.highlight, 0.22f)
-
     Box(
         modifier = modifier
             .height(52.dp)
             .tactilePress(onClick = onClick)
-            .clip(shape)
-            .drawWithCache {
-                val baseBrush = Brush.linearGradient(
-                    colors = listOf(startCol, midCol, endCol),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height)
-                )
-                val topHighlight = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.36f),
-                    0.38f to Color.Transparent
-                )
-                onDrawBehind {
-                    drawRect(baseBrush)
-                    drawRect(topHighlight)
-                }
-            }
-            .border(
-                1.dp,
+            .glass(
+                radius = 19.dp,
+                rim = { Brush.linearGradient(listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.18f))) }
+            ) {
                 Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.18f))
-                ),
-                shape
-            ),
+                    listOf(
+                        lerp(accent.primary, Color.White, 0.14f),
+                        lerp(accent.primary, accent.secondary, 0.52f),
+                        lerp(accent.secondary, accent.highlight, 0.22f)
+                    )
+                )
+            }
+            .glass(radius = 19.dp) {
+                Brush.verticalGradient(0f to Color.White.copy(alpha = 0.36f), 0.38f to Color.Transparent)
+            },
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -451,6 +191,53 @@ fun GlowingPrimaryButton(
 }
 
 /**
+ * The capsule behind the selected one of [count] equally wide items. [position] is the index it is at,
+ * fractions included.
+ */
+private fun Modifier.selectionCapsule(
+    count: Int,
+    position: () -> Float,
+    radius: Dp,
+    accent: AetherAccent,
+    beacon: Boolean = false
+): Modifier = drawWithCache {
+    val item = Size(size.width / count.coerceAtLeast(1), size.height)
+    val end = Offset(item.width, item.height)
+    val line = 1.dp.toPx()
+    val corner = minOf(radius.toPx(), item.minDimension / 2f)
+    val fill = Brush.linearGradient(
+        listOf(accent.primary.copy(alpha = 0.27f), accent.secondary.copy(alpha = 0.25f)), Offset.Zero, end
+    )
+    val rim = Brush.linearGradient(
+        if (beacon) listOf(
+            Color.White.copy(alpha = 0.36f), accent.primary.copy(alpha = 0.38f), Color.White.copy(alpha = 0.10f)
+        ) else listOf(Color.White.copy(alpha = 0.40f), accent.primary.copy(alpha = 0.55f)),
+        Offset.Zero, end
+    )
+    val stroke = Stroke(line)
+    val light = Size(20.dp.toPx(), 2.5.dp.toPx())
+    onDrawBehind {
+        val at = position().coerceIn(0f, count - 1f)
+        translate(left = item.width * (if (layoutDirection == LayoutDirection.Rtl) count - 1f - at else at)) {
+            drawRoundRect(fill, size = item, cornerRadius = CornerRadius(corner))
+            drawRoundRect(
+                rim,
+                topLeft = Offset(line / 2f, line / 2f),
+                size = Size(item.width - line, item.height - line),
+                cornerRadius = CornerRadius(corner - line / 2f),
+                style = stroke
+            )
+            if (beacon) drawRoundRect(
+                accent.primary,
+                topLeft = Offset((item.width - light.width) / 2f, item.height - 3.dp.toPx() - light.height),
+                size = light,
+                cornerRadius = CornerRadius(light.height / 2f)
+            )
+        }
+    }
+}
+
+/**
  * Reusable liquid-sliding segmented glass pill control.
  */
 @Composable
@@ -465,107 +252,62 @@ fun <T> SegmentedGlassBar(
     cornerRadius: Dp = if (sublabel != null) 18.dp else 99.dp
 ) {
     val accent = LocalAetherAccent.current
-    val haptics = LocalHapticFeedback.current
-    val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
-    val outerShape = RoundedCornerShape(cornerRadius)
-    val innerRadius = (cornerRadius - 4.dp).coerceAtLeast(12.dp)
-    val innerShape = RoundedCornerShape(innerRadius)
-
-    BoxWithConstraints(
+    val position = animateFloatAsState(
+        targetValue = items.indexOf(selectedItem).coerceAtLeast(0).toFloat(),
+        animationSpec = AetherMotion.spatialSnap(),
+        label = "segment"
+    )
+    Row(
         modifier = modifier
             .height(height)
-            .clip(outerShape)
-            .background(Color(0xB8090D1A))
-            .border(1.dp, Color.White.copy(alpha = 0.13f), outerShape)
+            .glass(cornerRadius, fill = Color(0xB8090D1A), rim = Color.White.copy(alpha = 0.13f))
             .padding(3.dp)
+            .selectionCapsule(items.size, { position.value }, (cornerRadius - 4.dp).coerceAtLeast(12.dp), accent)
     ) {
-        val segWidth = maxWidth / items.size.coerceAtLeast(1)
-        val indicatorOffset by animateDpAsState(
-            targetValue = segWidth * selectedIndex,
-            animationSpec = AetherMotion.spatialSnap(),
-            label = "segOffset"
-        )
+        items.forEach { item ->
+            Segment(
+                title = label(item),
+                note = sublabel?.invoke(item),
+                selected = item == selectedItem,
+                onSelect = { onSelect(item) }
+            )
+        }
+    }
+}
 
-        // Liquid glowing glass selection capsule
-        Box(
-            modifier = Modifier
-                .offset(x = indicatorOffset)
-                .width(segWidth)
-                .fillMaxHeight()
-                .clip(innerShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            accent.primary.copy(alpha = 0.28f),
-                            accent.secondary.copy(alpha = 0.24f)
-                        )
-                    )
-                )
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.40f),
-                            accent.primary.copy(alpha = 0.55f)
-                        )
-                    ),
-                    innerShape
-                )
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            items.forEach { item ->
-                val selected = item == selectedItem
-                val titleColor by animateColorAsState(
-                    targetValue = if (selected) Color.White else AetherColors.TextSecondary,
-                    label = "segTitle"
-                )
-                val noteColor by animateColorAsState(
-                    targetValue = if (selected) accent.primary else AetherColors.TextTertiary,
-                    label = "segNote"
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            if (!selected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelect(item)
-                            }
-                        }
-                        .padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = label(item),
-                        color = titleColor,
-                        fontSize = if (sublabel != null) 13.sp else 11.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    if (sublabel != null) {
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            text = sublabel(item),
-                            color = noteColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+@Composable
+private fun RowScope.Segment(title: String, note: String?, selected: Boolean, onSelect: () -> Unit) {
+    val accent = LocalAetherAccent.current
+    val haptics = LocalHapticFeedback.current
+    val on = animateFloatAsState(if (selected) 1f else 0f, label = "segmentText")
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(selected = selected, interactionSource = null, indication = null, role = Role.RadioButton) {
+                if (!selected) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect()
                 }
             }
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        TintedText(
+            text = title,
+            color = { lerp(AetherColors.TextSecondary, Color.White, on.value) },
+            fontSize = if (note != null) 13.sp else 11.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
+        if (note != null) {
+            Spacer(Modifier.height(1.dp))
+            TintedText(
+                text = note,
+                color = { lerp(AetherColors.TextTertiary, accent.primary, on.value) },
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -573,36 +315,33 @@ fun <T> SegmentedGlassBar(
 /**
  * Precision Glass Telemetry Slider with glowing filled rail, center detent marker,
  * luminous expanding orb thumb, and tabular numeric readout.
+ *
+ * Asks for its [value] itself, so dragging it redraws this slider and nothing around it.
  */
 @Composable
 fun PrecisionGlassSlider(
     label: String,
-    valueText: String,
-    value: Float,
+    value: () -> Float,
     range: ClosedFloatingPointRange<Float>,
+    format: (Float) -> String,
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     centerDetent: Float? = null
 ) {
     val accent = LocalAetherAccent.current
-    var trackWidthPx by remember { mutableStateOf(1f) }
-    var dragging by remember { mutableStateOf(false) }
-    val clamped = value.coerceIn(range.start, range.endInclusive)
+    val currentValue by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onChange)
     val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
-    val frac = ((clamped - range.start) / span).coerceIn(0f, 1f)
-    val thumbScale by animateFloatAsState(
+    var dragging by remember { mutableStateOf(false) }
+    val thumbScale = animateFloatAsState(
         targetValue = if (dragging) 1.24f else 1f,
         animationSpec = AetherMotion.tactilePress(),
         label = "sliderThumbScale"
     )
 
-    fun updateFromX(x: Float) {
-        val rawFrac = (x / trackWidthPx).coerceIn(0f, 1f)
-        var mapped = range.start + rawFrac * span
-        if (centerDetent != null && kotlin.math.abs(mapped - centerDetent) < span * 0.028f) {
-            mapped = centerDetent
-        }
-        onChange(mapped)
+    fun moveTo(fraction: Float) {
+        val raw = range.start + fraction.coerceIn(0f, 1f) * span
+        currentOnChange(if (centerDetent != null && abs(raw - centerDetent) < span * 0.028f) centerDetent else raw)
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -617,115 +356,107 @@ fun PrecisionGlassSlider(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.primary.copy(alpha = 0.12f))
-                    .border(1.dp, accent.primary.copy(alpha = 0.30f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = valueText,
-                    color = accent.primary,
-                    style = TextStyle(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    )
-                )
-            }
+            SliderReadout(value, format)
         }
 
-        Box(
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
-                .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1).toFloat() }
-                .pointerInput(range, centerDetent) {
-                    detectTapGestures { offset ->
-                        updateFromX(offset.x)
+                .semantics {
+                    contentDescription = label
+                    progressBarRangeInfo =
+                        ProgressBarRangeInfo(currentValue().coerceIn(range.start, range.endInclusive), range)
+                    setProgress {
+                        currentOnChange(it.coerceIn(range.start, range.endInclusive))
+                        true
                     }
                 }
                 .pointerInput(range, centerDetent) {
+                    detectTapGestures { moveTo(it.x / size.width) }
+                }
+                .pointerInput(range, centerDetent) {
                     detectHorizontalDragGestures(
-                        onDragStart = { offset ->
+                        onDragStart = {
                             dragging = true
-                            updateFromX(offset.x)
+                            moveTo(it.x / size.width)
                         },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
-                            updateFromX(change.position.x)
+                            moveTo(change.position.x / size.width)
                         }
                     )
-                },
-            contentAlignment = Alignment.CenterStart
+                }
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cy = size.height / 2f
-                val pad = 10.dp.toPx()
-                val usableW = (size.width - pad * 2f).coerceAtLeast(1f)
-                val trackH = 5.dp.toPx()
-                val thumbX = pad + usableW * frac
+            val cy = size.height / 2f
+            val pad = 10.dp.toPx()
+            val usableW = (size.width - pad * 2f).coerceAtLeast(1f)
+            val trackH = 5.dp.toPx()
+            val thumbX = pad + usableW * ((currentValue() - range.start) / span).coerceIn(0f, 1f)
+            val primary = accent.primary
 
-                // Frosted dark groove
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.13f),
-                    topLeft = Offset(pad, cy - trackH / 2f),
-                    size = Size(usableW, trackH),
-                    cornerRadius = CornerRadius(trackH, trackH)
-                )
+            // Frosted dark groove
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.13f),
+                topLeft = Offset(pad, cy - trackH / 2f),
+                size = Size(usableW, trackH),
+                cornerRadius = CornerRadius(trackH, trackH)
+            )
 
-                // Optional precision center detent notch
-                if (centerDetent != null) {
-                    val detentFrac = ((centerDetent - range.start) / span).coerceIn(0f, 1f)
-                    val dx = pad + usableW * detentFrac
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.42f),
-                        start = Offset(dx, cy - 6.dp.toPx()),
-                        end = Offset(dx, cy + 6.dp.toPx()),
-                        strokeWidth = 1.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                // Luminous active gradient bar
-                val fillW = (thumbX - pad).coerceAtLeast(0f)
-                if (fillW > 1f) {
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(accent.secondary, accent.primary),
-                            startX = pad,
-                            endX = thumbX.coerceAtLeast(pad + 2f)
-                        ),
-                        topLeft = Offset(pad, cy - trackH / 2f),
-                        size = Size(fillW, trackH),
-                        cornerRadius = CornerRadius(trackH, trackH)
-                    )
-                }
-
-                // Soft glowing outer aura around orb
-                val orbR = 7.5.dp.toPx() * thumbScale
-                drawCircle(
-                    color = accent.primary.copy(alpha = if (dragging) 0.42f else 0.24f),
-                    radius = orbR * 1.75f,
-                    center = Offset(thumbX, cy)
-                )
-                // Crisp luminous crystal orb thumb
-                drawCircle(
-                    color = Color.White,
-                    radius = orbR,
-                    center = Offset(thumbX, cy)
-                )
-                drawCircle(
-                    color = accent.primary,
-                    radius = orbR * 0.42f,
-                    center = Offset(thumbX, cy)
+            // Optional precision center detent notch
+            if (centerDetent != null) {
+                val dx = pad + usableW * ((centerDetent - range.start) / span).coerceIn(0f, 1f)
+                drawLine(
+                    color = Color.White.copy(alpha = 0.42f),
+                    start = Offset(dx, cy - 6.dp.toPx()),
+                    end = Offset(dx, cy + 6.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
             }
+
+            // Luminous active gradient bar
+            if (thumbX - pad > 1f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(accent.secondary, primary),
+                        startX = pad,
+                        endX = thumbX.coerceAtLeast(pad + 2f)
+                    ),
+                    topLeft = Offset(pad, cy - trackH / 2f),
+                    size = Size(thumbX - pad, trackH),
+                    cornerRadius = CornerRadius(trackH, trackH)
+                )
+            }
+
+            // Soft aura, then the crisp crystal orb
+            val orbR = 7.5.dp.toPx() * thumbScale.value
+            val center = Offset(thumbX, cy)
+            drawCircle(primary.copy(alpha = if (dragging) 0.42f else 0.24f), orbR * 1.75f, center)
+            drawCircle(Color.White, orbR, center)
+            drawCircle(primary, orbR * 0.42f, center)
         }
     }
+}
+
+@Composable
+private fun SliderReadout(value: () -> Float, format: (Float) -> String) {
+    val accent = LocalAetherAccent.current
+    val currentValue by rememberUpdatedState(value)
+    val currentFormat by rememberUpdatedState(format)
+    val text by remember { derivedStateOf { currentFormat(currentValue()) } }
+    TintedText(
+        text = text,
+        color = { accent.primary },
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        tabular = true,
+        modifier = Modifier
+            .tintedGlass(8.dp, fillAlpha = 0.12f, rimAlpha = 0.30f) { accent.primary }
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    )
 }
 
 enum class MainTab(val label: String, val icon: AetherIconKind) {
@@ -746,194 +477,144 @@ fun FloatingBottomBar(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAetherAccent.current
-    val haptics = LocalHapticFeedback.current
+    val position = animateFloatAsState(
+        targetValue = selectedTab.ordinal.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+        label = "navIndicator"
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, Color(0xBA04050B), Color(0xF504050B))
-                )
-            )
+            .background(DockShade)
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        val barShape = RoundedCornerShape(32.dp)
-        BoxWithConstraints(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(66.dp)
-                .clip(barShape)
-                .drawWithCache {
-                    val dockFill = Brush.verticalGradient(
-                        listOf(Color(0xEE101628), Color(0xF4080B15))
-                    )
-                    val topSpecular = Brush.horizontalGradient(
-                        0f to Color.Transparent,
-                        0.2f to Color.White.copy(alpha = 0.34f),
-                        0.5f to Color.White.copy(alpha = 0.52f),
-                        0.8f to Color.White.copy(alpha = 0.28f),
-                        1f to Color.Transparent
-                    )
-                    onDrawBehind {
-                        drawRect(dockFill)
-                        drawRect(topSpecular, Offset.Zero, Size(size.width, 1.3.dp.toPx()))
+                .glass(
+                    radius = 32.dp,
+                    rim = {
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                accent.primary.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.08f),
+                                accent.secondary.copy(alpha = 0.28f)
+                            )
+                        )
                     }
-                }
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.28f),
-                            accent.primary.copy(alpha = 0.24f),
-                            Color.White.copy(alpha = 0.08f),
-                            accent.secondary.copy(alpha = 0.28f)
-                        )
-                    ),
-                    barShape
-                )
+                ) { Brush.verticalGradient(listOf(Color(0xEE101628), Color(0xF4080B15))) }
+                .topSheen(inset = 16.dp)
                 .padding(5.dp)
+                .selectionCapsule(MainTab.entries.size, { position.value }, 27.dp, accent, beacon = true)
         ) {
-            val tabWidth = maxWidth / MainTab.entries.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedTab.ordinal,
-                animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = 380f
-                ),
-                label = "navIndicator"
-            )
-
-            // Liquid optical selection capsule with adaptive palette sheen
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(tabWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(27.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                accent.primary.copy(alpha = 0.26f),
-                                accent.secondary.copy(alpha = 0.26f)
-                            )
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.36f),
-                                accent.primary.copy(alpha = 0.38f),
-                                Color.White.copy(alpha = 0.10f)
-                            )
-                        ),
-                        RoundedCornerShape(27.dp)
-                    )
-            ) {
-                // Luminous bottom micro-beacon bar centered inside active pill
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 3.dp)
-                        .width(20.dp)
-                        .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(accent.primary)
+            MainTab.entries.forEach { tab ->
+                DockItem(
+                    tab = tab,
+                    active = tab == selectedTab,
+                    attention = tab == MainTab.SETUP && setupNeedsAttention,
+                    onSelect = { onSelect(tab) }
                 )
             }
+        }
+    }
+}
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                MainTab.entries.forEach { tab ->
-                    val active = tab == selectedTab
-                    val tint by animateColorAsState(
-                        targetValue = if (active) accent.primary else AetherColors.TextSecondary,
-                        label = "navTint"
-                    )
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (active) 1.09f else 0.96f,
-                        animationSpec = AetherMotion.spatialSnap(),
-                        label = "navScale"
-                    )
-                    val iconLift by animateDpAsState(
-                        targetValue = if (active) (-1.5).dp else 0.dp,
-                        animationSpec = AetherMotion.spatialSnap(),
-                        label = "navLift"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (!active) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelect(tab)
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.offset(y = iconLift)
-                        ) {
-                            Box(
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
-                            ) {
-                                AetherIcon(kind = tab.icon, tint = tint, size = 20.dp)
-                                if (tab == MainTab.SETUP && setupNeedsAttention) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 4.dp, y = (-2).dp)
-                                            .clip(CircleShape)
-                                            .background(AetherColors.Amber)
-                                            .border(1.dp, Color(0xFF0A0E1B), CircleShape)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = tab.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                letterSpacing = if (active) 0.1.sp else 0.sp,
-                                color = if (active) Color.White else AetherColors.TextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+private val DockShade = Brush.verticalGradient(listOf(Color.Transparent, Color(0xBA04050B), Color(0xF504050B)))
+
+private fun Modifier.topSheen(inset: Dp): Modifier = drawWithCache {
+    val sheen = Brush.horizontalGradient(
+        0f to Color.Transparent,
+        0.2f to Color.White.copy(alpha = 0.34f),
+        0.5f to Color.White.copy(alpha = 0.52f),
+        0.8f to Color.White.copy(alpha = 0.28f),
+        1f to Color.Transparent
+    )
+    onDrawBehind {
+        drawRect(sheen, Offset(inset.toPx(), 0f), Size(size.width - 2f * inset.toPx(), 1.3.dp.toPx()))
+    }
+}
+
+@Composable
+private fun RowScope.DockItem(tab: MainTab, active: Boolean, attention: Boolean, onSelect: () -> Unit) {
+    val accent = LocalAetherAccent.current
+    val haptics = LocalHapticFeedback.current
+    val on = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = AetherMotion.spatialSnap(),
+        label = "dockItem"
+    )
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(selected = active, interactionSource = null, indication = null, role = Role.Tab) {
+                if (!active) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect()
+                }
+            }
+            .graphicsLayer { translationY = -1.5.dp.toPx() * on.value },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+    ) {
+        Box(
+            modifier = Modifier.graphicsLayer {
+                val scale = lerp(0.96f, 1.09f, on.value)
+                scaleX = scale
+                scaleY = scale
+            }
+        ) {
+            AetherIcon(
+                kind = tab.icon,
+                tint = { lerp(AetherColors.TextSecondary, accent.primary, on.value.coerceIn(0f, 1f)) },
+                size = 20.dp
+            )
+            if (attention) {
+                Canvas(Modifier.size(8.dp).align(Alignment.TopEnd).graphicsLayer {
+                    translationX = 4.dp.toPx()
+                    translationY = -2.dp.toPx()
+                }) {
+                    drawCircle(Color(0xFF0A0E1B))
+                    drawCircle(AetherColors.Amber, radius = size.minDimension / 2f - 1.dp.toPx())
                 }
             }
         }
+        TintedText(
+            text = tab.label,
+            color = { lerp(AetherColors.TextSecondary, Color.White, on.value.coerceIn(0f, 1f)) },
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            letterSpacing = if (active) 0.1.sp else 0.sp
+        )
     }
 }
 
 @Composable
 fun GlassSettingToggleRow(
     title: String,
-    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     val accent = LocalAetherAccent.current
     val haptics = LocalHapticFeedback.current
+    val on = animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 500f),
+        label = "toggle"
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable {
+            .toggleable(value = checked, role = Role.Switch) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
+                onCheckedChange(it)
             }
             .padding(vertical = 10.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -945,96 +626,80 @@ fun GlassSettingToggleRow(
                 Text(subtitle, color = AetherColors.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
-        val trackColor by animateColorAsState(
-            targetValue = if (checked) accent.primary.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.13f),
-            label = "toggleTrack"
-        )
-        val borderColor by animateColorAsState(
-            targetValue = if (checked) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f),
-            label = "toggleBorder"
-        )
-        val thumbOffset by animateDpAsState(
-            targetValue = if (checked) 21.dp else 3.dp,
-            animationSpec = spring(dampingRatio = 0.70f, stiffness = 500f),
-            label = "toggleThumb"
-        )
-        Box(
-            modifier = Modifier
-                .width(46.dp)
-                .height(27.dp)
-                .clip(CircleShape)
-                .background(trackColor)
-                .border(1.dp, borderColor, CircleShape),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset)
-                    .size(21.dp)
-                    .clip(CircleShape)
-                    .background(if (checked) Color(0xFF040914) else Color(0xFFEAF0FB))
+        Canvas(Modifier.width(46.dp).height(27.dp)) {
+            val mix = on.value.coerceIn(0f, 1f)
+            val line = 1.dp.toPx()
+            drawRoundRect(
+                lerp(Color.White.copy(alpha = 0.13f), accent.primary.copy(alpha = 0.88f), mix),
+                cornerRadius = CornerRadius(size.height / 2f)
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = lerp(0.18f, 0.45f, mix)),
+                topLeft = Offset(line / 2f, line / 2f),
+                size = Size(size.width - line, size.height - line),
+                cornerRadius = CornerRadius((size.height - line) / 2f),
+                style = Stroke(line)
+            )
+            drawCircle(
+                lerp(Color(0xFFEAF0FB), Color(0xFF040914), mix),
+                radius = 10.5.dp.toPx(),
+                center = Offset(lerp(13.5.dp.toPx(), 31.5.dp.toPx(), on.value), size.height / 2f)
             )
         }
     }
 }
 
 @Composable
-fun StatusBadge(
-    text: String,
-    toneColor: Color,
-    modifier: Modifier = Modifier,
-    glow: Boolean = false
-) {
-    Surface(
-        modifier = modifier,
-        color = Color(0xB2060914),
-        shape = RoundedCornerShape(99.dp),
-        border = BorderStroke(1.dp, toneColor.copy(alpha = 0.52f))
-    ) {
-        Row(
-            modifier = Modifier
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(toneColor.copy(alpha = 0.18f), toneColor.copy(alpha = 0.08f))
+fun StatusBadge(text: String, toneColor: Color, modifier: Modifier = Modifier, glow: Boolean = false) =
+    StatusBadge(text, ColorProducer { toneColor }, modifier, glow)
+
+@Composable
+fun StatusBadge(text: String, tone: ColorProducer, modifier: Modifier = Modifier, glow: Boolean = false) {
+    Row(
+        modifier = modifier
+            .glass(Pill, rim = { SolidColor(tone().copy(alpha = 0.52f)) }) {
+                val base = Color(0xB2060914)
+                Brush.horizontalGradient(
+                    listOf(
+                        tone().copy(alpha = 0.18f).compositeOver(base),
+                        tone().copy(alpha = 0.08f).compositeOver(base)
                     )
-                )
-                .padding(horizontal = 10.dp, vertical = 4.5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (glow) {
-                    Box(
-                        modifier = Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(toneColor.copy(alpha = 0.26f))
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(toneColor)
                 )
             }
-            Text(
-                text = text,
-                color = toneColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.25.sp,
-                maxLines = 1,
-                softWrap = false
-            )
+            .padding(horizontal = 10.dp, vertical = 4.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Canvas(Modifier.size(if (glow) 11.dp else 6.dp)) {
+            if (glow) drawCircle(tone().copy(alpha = 0.26f))
+            drawCircle(tone(), radius = 3.dp.toPx())
         }
+        TintedText(
+            text = text,
+            color = tone,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.25.sp
+        )
+    }
+}
+
+/** The three colours of a palette as small dots. */
+@Composable
+internal fun PaletteDots(palette: PalettePreset, dot: Dp, gap: Dp) {
+    Canvas(Modifier.width(dot * 3 + gap * 2).height(dot)) {
+        val r = size.height / 2f
+        val step = size.height + gap.toPx()
+        drawCircle(Color(palette.primaryHex), r, Offset(r, r))
+        drawCircle(Color(palette.secondaryHex), r, Offset(r + step, r))
+        drawCircle(Color(palette.accentHex), r, Offset(r + 2f * step, r))
     }
 }
 
 enum class AetherIconKind {
     SPARKLES, PLUS, SHIELD, CHECK, BACK, SLIDERS, VIDEO, PHOTO,
     BATTERY, GEAR, PHONE, EYE, TRASH, COPY, RESET, ARROW_RIGHT, BOLT, EDIT, DOWNLOAD,
-    GRID, MOVE
+    GRID, MOVE, CHEVRON
 }
 
 @Composable
@@ -1043,8 +708,17 @@ fun AetherIcon(
     tint: Color,
     size: Dp = 20.dp,
     modifier: Modifier = Modifier
+) = AetherIcon(kind, ColorProducer { tint }, size, modifier)
+
+@Composable
+fun AetherIcon(
+    kind: AetherIconKind,
+    tint: ColorProducer,
+    size: Dp = 20.dp,
+    modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.size(size)) {
+        val tint = tint()
         val w = this.size.width
         val h = this.size.height
         val stroke = Stroke(width = w * 0.088f, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -1105,6 +779,16 @@ fun AetherIcon(
                     moveTo(w * 0.60f, h * 0.22f)
                     lineTo(w * 0.32f, h * 0.50f)
                     lineTo(w * 0.60f, h * 0.78f)
+                }
+                drawPath(path, color = tint, style = stroke)
+            }
+
+            // Points down
+            AetherIconKind.CHEVRON -> {
+                val path = Path().apply {
+                    moveTo(w * 0.20f, h * 0.36f)
+                    lineTo(w * 0.50f, h * 0.66f)
+                    lineTo(w * 0.80f, h * 0.36f)
                 }
                 drawPath(path, color = tint, style = stroke)
             }

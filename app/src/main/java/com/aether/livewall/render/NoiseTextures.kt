@@ -31,3 +31,37 @@ internal object VoyageNoise {
     // Wallpaper, gallery and thumbnail renderers may upload concurrently.
     fun pixels(): ByteBuffer = lattice.duplicate().order(ByteOrder.nativeOrder())
 }
+
+/**
+ * Four random bytes for every cell of a 256 x 256 tile, read as uNoiseTile. The first is the hash21 of the
+ * shared shader header, so scenes drawn from it keep their familiar patterns.
+ */
+internal object NoiseTile {
+    const val SIZE = 256
+
+    private val tile: ByteBuffer by lazy {
+        val data = ByteBuffer.allocateDirect(SIZE * SIZE * 4)
+        for (y in 0 until SIZE) {
+            val fy = fract(y * 456.21f)
+            for (x in 0 until SIZE) {
+                val fx = fract(x * 123.34f)
+                val d = fx * (fx + 45.32f) + fy * (fy + 45.32f)
+                data.put((fract((fx + d) * (fy + d)) * 255f + 0.5f).toInt().coerceAtMost(255).toByte())
+                val index = (y * SIZE + x) * 4
+                for (channel in 1..3) data.put((mix(index + channel) ushr 8).toByte())
+            }
+        }
+        data.flip()
+        data.asReadOnlyBuffer()
+    }
+
+    private fun fract(v: Float) = v - floor(v)
+
+    private fun mix(seed: Int): Int {
+        var h = (seed xor (seed ushr 16)) * 0x45d9f3b
+        h = (h xor (h ushr 16)) * 0x45d9f3b
+        return h xor (h ushr 16)
+    }
+
+    fun pixels(): ByteBuffer = tile.duplicate().order(ByteOrder.nativeOrder())
+}

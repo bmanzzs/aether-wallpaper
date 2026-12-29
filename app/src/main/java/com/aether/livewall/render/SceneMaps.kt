@@ -1,8 +1,5 @@
 package com.aether.livewall.render
 
-import com.aether.livewall.model.ShaderKind
-
-
 /**
  * A picture a scene draws once, when it is first shown, and reads as uBake on every frame after that.
  */
@@ -13,16 +10,6 @@ internal class SceneMap(val width: Int, val height: Int, val clampV: Boolean, va
  * second. These shaders work it out once and keep it as a tiling, mip-mapped texture.
  */
 internal object SceneMaps {
-
-    fun forScene(kind: ShaderKind): SceneMap? = when (kind) {
-        ShaderKind.ROCHE_LIMIT -> ROCHE_LIMIT
-        ShaderKind.ROSEN_BRIDGE -> ROSEN_BRIDGE
-        ShaderKind.JOVIAN_EYE -> JOVIAN_EYE
-        ShaderKind.CORONAL_RAIN -> CORONAL_RAIN
-        ShaderKind.VELA_BEACON -> VELA_BEACON
-        ShaderKind.KEPLER_DAWN -> KEPLER_DAWN
-        else -> null
-    }
 
     private val HELPERS = """
         #version 300 es
@@ -154,16 +141,16 @@ internal object SceneMaps {
         }
     """.trimIndent()
 
-    private fun map(width: Int, height: Int, clampV: Boolean = false, body: String): SceneMap =
+    fun map(width: Int, height: Int, clampV: Boolean = false, body: String): SceneMap =
         SceneMap(width, height, clampV, HELPERS + "\n" + body.trimIndent())
 
-    private val ROCHE_LIMIT = map(1024, 1024, body = """
+    val ROCHE_LIMIT = map(1024, 1024, body = """
         // Gas map, u runs along the flow and v across it. R: silky sheared filaments. G: broad torn clouds.
         // B: braided strands. A: distant star clouds with dust lanes.
         void main() {
             vec2 uv = vUv;
-            for (int i = 0; i < 24; i++) {
-                uv += (tileCurl(uv, vec2(3.0, 6.0), 3.0) + 0.45 * tileCurl(uv, vec2(7.0, 15.0), 5.0)) * 0.040;
+            for (int i = 0; i < 12; i++) {
+                uv += (tileCurl(uv, vec2(3.0, 6.0), 3.0) + 0.45 * tileCurl(uv, vec2(7.0, 15.0), 5.0)) * 0.080;
             }
             float silk = 0.5 + 0.5 * tileFbm(uv, vec2(3.0, 18.0), 6, 0.62, 1.0);
             float cloud = smoothstep(-0.30, 0.60, tileFbm(uv, vec2(3.0, 7.0), 7, 0.56, 40.0));
@@ -179,7 +166,7 @@ internal object SceneMaps {
         }
     """)
 
-    private val ROSEN_BRIDGE = map(1024, 1024, body = """
+    val ROSEN_BRIDGE = map(1024, 1024, body = """
         // A spiral galaxy seen from above. R = starlight of the arms, G = dust, B = star-forming knots.
         // A = a separate tileable sheet of glowing gas for the sky behind it.
 
@@ -202,8 +189,8 @@ internal object SceneMaps {
 
         // Billowing gas with dark dust drawn across it.
         float nebula(vec2 uv) {
-            for (int i = 0; i < 14; i++) {
-                uv += (tileCurl(uv, vec2(3.0), 103.0) + 0.5 * tileCurl(uv, vec2(8.0), 105.0)) * 0.035;
+            for (int i = 0; i < 8; i++) {
+                uv += (tileCurl(uv, vec2(3.0), 103.0) + 0.5 * tileCurl(uv, vec2(8.0), 105.0)) * 0.061;
             }
             float gas = 0.5 + 0.5 * tileFbm(uv, vec2(3.0), 8, 0.60, 140.0);
             float murk = tileRidge(uv + 0.31, vec2(4.0), 6, 0.60, 180.0);
@@ -220,8 +207,8 @@ internal object SceneMaps {
 
             // Slow swirls draw every pattern out into filaments.
             vec2 q = lp;
-            for (int i = 0; i < 12; i++) {
-                q += (0.6 * tileCurl(q, vec2(9.0), 3.0) + 0.5 * tileCurl(q, vec2(26.0), 5.0)) * 0.026;
+            for (int i = 0; i < 7; i++) {
+                q += (0.6 * tileCurl(q, vec2(9.0), 3.0) + 0.5 * tileCurl(q, vec2(26.0), 5.0)) * 0.0446;
             }
 
             // Arms wander a little, one more than the other.
@@ -285,7 +272,7 @@ internal object SceneMaps {
         }
     """)
 
-    private val JOVIAN_EYE = map(1024, 1024, body = """
+    val JOVIAN_EYE = map(1024, 1024, body = """
         // R: band cloud brightness, G: high white cloud. Both tile and are folded by eddies.
         // B: brightness of the great storm, whose edge is a circle of radius 0.3125 around the middle of the map.
         // A: height of small thunderheads that rise in clusters along the folds.
@@ -360,7 +347,7 @@ internal object SceneMaps {
         }
     """)
 
-    private val CORONAL_RAIN = map(1024, 1024, body = """
+    val CORONAL_RAIN = map(1024, 1024, body = """
         // R convection cells, G hair strands (long along u, fine along v), B fluid fibrils
 
         // Bright hair lines along u at uneven distances. Each has its own width and fades along its length.
@@ -436,7 +423,7 @@ internal object SceneMaps {
         }
     """)
 
-    private val VELA_BEACON = map(1024, 1024, body = """
+    val VELA_BEACON = map(1024, 1024, body = """
         // Torn gas of the exploded star. R and A = hot threads, G = cold threads, B = how deep the threads in R lie.
 
         float square(float x) {
@@ -535,20 +522,33 @@ internal object SceneMaps {
         }
     """)
 
-    private val KEPLER_DAWN = map(1024, 1024, body = """
-        // R: weather systems, G: cumulus cells, B: terrain, A: city lights.
+    val KEPLER_DAWN = map(1024, 1024, body = """
+        // R: weather systems, G: cumulus cells, B: how much both face the light, A: city lights.
 
-        // Puffy cells: bright round tops, dark gaps, four sizes. Each size warps with the one before,
-        // which gives the crinkled edges of real cumulus.
-        float billows(vec2 uv, vec2 period, float seed) {
-            float v = 0.0;
+        // Cumulus: round heads of four sizes, small ones sitting on big ones. x = height here, y = height a little nearer
+        // to the light, a quarter of a head for every size, so each size shows its own lit and shaded side.
+        vec2 billows(vec2 uv, float count, float seed) {
+            vec2 v = vec2(0.0);
             float a = 0.50;
             for (int i = 0; i < 4; i++) {
-                vec3 c = tileCells(uv, period, seed + float(i) * 7.0);
-                v += a * (1.0 - min(c.x * c.x * 1.5, 1.0)) * (0.40 + 0.60 * c.z);
-                uv += 0.10 / period * vec2(c.z - 0.5, c.x - 0.4);
+                vec2 p = uv * count;
+                vec2 cell = floor(p);
+                vec2 f = p - cell;
+                vec2 top = vec2(0.0);
+                for (int y = -1; y <= 1; y++) {
+                    for (int x = -1; x <= 1; x++) {
+                        vec2 c = vec2(float(x), float(y));
+                        vec3 r = cellRand(cell + c, vec2(count), seed + float(i) * 7.0);
+                        vec2 to = c + r.xy - f;
+                        vec2 near = to - 0.177;
+                        float size = 0.45 + 0.35 * r.z;
+                        top = max(top, (0.40 + 0.60 * r.z) * (1.0 - vec2(dot(to, to), dot(near, near)) / (size * size)));
+                    }
+                }
+                v += a * top;
+                uv += 0.12 / count * vec2(top.x - 0.5, 0.4 - top.x);
                 a *= 0.62;
-                period *= 2.0;
+                count *= 2.0;
             }
             return v;
         }
@@ -572,18 +572,19 @@ internal object SceneMaps {
         }
 
         // Places on a lattice and the roads between them. x = roads: brightest between two big places and
-        // close to either end. y = the places themselves: many small ones, very few big ones.
-        vec2 country(vec2 uv, float count, float width, float size, float seed) {
+        // close to either end. y = the places themselves: many small ones, very few big ones. z = how far their
+        // people spread.
+        vec3 country(vec2 uv, float count, float width, vec2 size, float seed) {
             vec2 p = uv * count;
             vec2 i = floor(p);
-            vec2 v = vec2(0.0);
+            vec3 v = vec3(0.0);
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
                     vec2 c = i + vec2(float(x), float(y));
                     vec3 a = cellRand(c, vec2(count), seed);
                     vec2 from = p - c - a.xy;
                     float big = pow(a.z, 5.0);
-                    v.y += (0.04 + big) * exp(-length(from) / (size * (0.35 + 0.65 * big)));
+                    v.yz += (0.04 + big) * exp(-length(from) / (size * (0.35 + 0.65 * big)));
                     for (int k = 0; k < 2; k++) {
                         vec2 next = k == 0 ? vec2(1.0, 0.0) : vec2(a.z > 0.5 ? 1.0 : 0.0, 1.0);
                         vec3 b = cellRand(c + next, vec2(count), seed);
@@ -610,12 +611,11 @@ internal object SceneMaps {
             float crumbs = tileFbm(mix(uv, w, 0.5), vec2(24.0), 6, 0.66, 30.0);
             float weather = 0.42 + 0.44 * broad + 0.26 * (wisps - 0.40) + 0.17 * crumbs;
 
-            vec2 c = uv + (w - uv) * 0.12;
-            float cumulus = 0.92 * billows(c, vec2(18.0), 20.0) + 0.10 * tileFbm(uv, vec2(64.0), 4, 0.6, 33.0);
+            vec2 heads = billows(uv + (w - uv) * 0.12, 18.0, 20.0);
+            float cumulus = 0.16 + 0.75 * heads.x + 0.08 * tileFbm(uv, vec2(64.0), 4, 0.6, 33.0);
 
-            float land = tileFbm(uv, vec2(5.0), 8, 0.55, 40.0);
-            float ridges = tileRidge(uv + 0.012 * vec2(tileNoise(uv * 9.0, vec2(9.0), 70.0), tileNoise(uv * 9.0, vec2(9.0), 71.0)), vec2(9.0), 6, 0.52, 44.0);
-            float terrain = 0.36 + 0.30 * land + 0.45 * ridges;
+            // The low sun shines along the diagonal of the map: sides that face it are bright, sides turned away dark.
+            float relief = 0.5 - clamp(2.0 * (dFdx(weather) + dFdy(weather)), -0.2, 0.2) + 1.2 * (heads.x - heads.y);
 
             // Cities: roads that wind a little run from place to place, so lights string out along them.
             // The people of the big cities fill the land around with towns and villages.
@@ -623,12 +623,11 @@ internal object SceneMaps {
                 + 0.0050 * vec2(tileNoise(uv * 47.0, vec2(47.0), 82.0), tileNoise(uv * 47.0, vec2(47.0), 83.0))
                 + 0.0022 * vec2(tileNoise(uv * 131.0, vec2(131.0), 84.0), tileNoise(uv * 131.0, vec2(131.0), 85.0));
             vec2 q = uv + bent;
-            vec2 cities = country(q, 8.0, 0.012, 0.13, 90.0);
-            vec2 suburbs = country(q, 8.0, 0.012, 0.60, 90.0);
+            vec3 cities = country(q, 8.0, 0.012, vec2(0.13, 0.60), 90.0);
             float region = smoothstep(-0.30, 0.40, tileFbm(uv, vec2(6.0), 4, 0.5, 95.0));
-            float people = min((0.10 + 1.6 * suburbs.y) * (0.12 + 0.95 * region), 1.0);
-            vec2 local = country(q + 0.31, 30.0, 0.032, 0.09, 100.0);
-            vec2 streets = country(q + 0.17, 96.0, 0.100, 0.20, 104.0);
+            float people = min((0.10 + 1.6 * cities.z) * (0.12 + 0.95 * region), 1.0);
+            vec3 local = country(q + 0.31, 30.0, 0.032, vec2(0.09), 100.0);
+            vec3 streets = country(q + 0.17, 96.0, 0.100, vec2(0.20), 104.0);
             float lamps = towns(uv, 384.0, 0.70, 118.0, 0.36);
             float villages = 1.2 * towns(uv, 160.0, 0.012 + 0.40 * people * people, 110.0, 0.17) + 0.9 * towns(uv, 288.0, 0.008 + 0.60 * people * people, 114.0, 0.27);
             // Rivers and bays stay dark, even in the middle of a city.
@@ -638,7 +637,7 @@ internal object SceneMaps {
                 + (local.y * smoothstep(0.02, 0.30, people) * 0.9 + cities.y * 3.2) * (0.12 + 1.3 * lamps);
             lights *= 0.25 + 0.75 * river;
 
-            fragColor = vec4(sat(weather), sat(cumulus), sat(terrain), sat(sqrt(lights * 0.55)));
+            fragColor = vec4(sat(weather), sat(cumulus), sat(relief), sat(sqrt(lights * 0.55)));
         }
     """)
 }

@@ -23,6 +23,7 @@ import android.provider.Settings
 import android.util.Log
 import com.aether.livewall.MainActivity
 import com.aether.livewall.R
+import com.aether.livewall.render.ThumbnailRenderer
 import java.util.Locale
 
 /**
@@ -259,6 +260,11 @@ class AetherApp : Application() {
         // MY_PACKAGE_REPLACED may not fire on Android 17 after an update leaves the app stopped.
         runCatching { Updater.replaced(this) }
             .onFailure { Log.w("AetherUpdater", "Replaced check failed", it) }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) ThumbnailRenderer.trimMemory()
     }
 }
 

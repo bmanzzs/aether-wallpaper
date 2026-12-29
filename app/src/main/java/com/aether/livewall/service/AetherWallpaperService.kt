@@ -13,6 +13,9 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
@@ -25,6 +28,7 @@ import com.aether.livewall.model.WallpaperConfig
 import com.aether.livewall.model.WallpaperKind
 import com.aether.livewall.render.EglRenderThread
 import com.aether.livewall.render.FramePolicy
+import com.aether.livewall.render.shaderCacheDir
 import java.io.File
 import kotlin.math.abs
 
@@ -44,15 +48,24 @@ class AetherWallpaperService : WallpaperService() {
         private val keyguardManager =
             getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
 
+        private val handler = Handler(Looper.getMainLooper())
+        private val applySettings = Runnable {
+            refreshState()
+            updateVisibilityAndSensors()
+        }
         private var renderThread: EglRenderThread? = null
+        private var rendererAttached = false
         private var directPlayer: MediaPlayer? = null
         private var directVideoPath: String? = null
         private var directPrepared = false
         private var directSpeed = 1.0f
         private var directVideoFailedPath: String? = null
         private var currentHolder: SurfaceHolder? = null
-        private var currentConfig: WallpaperConfig = repository.getHomeWallpaper()
         private var currentPrefs: AppPreferences = repository.loadPreferences()
+        private var homeConfig: WallpaperConfig = repository.getHomeWallpaper()
+        private var lockConfig: WallpaperConfig = repository.getLockWallpaper()
+        private var currentConfig: WallpaperConfig = homeConfig
+        private var settingsChanged = false
         private var showingLockOnSharedEngine = false
         private var screenOn = true
         private val showing get() = screenOn && isVisible && currentHolder?.surface?.isValid == true
@@ -78,17 +91,19 @@ class AetherWallpaperService : WallpaperService() {
                         screenOn = false
                         showingLockOnSharedEngine = true
                         updateVisibilityAndSensors()
+                        // The lock screen wallpaper is then already there when the screen lights up.
+                        refreshState()
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         screenOn = true
                         showingLockOnSharedEngine = keyguardManager?.isKeyguardLocked == true
-                        if (showing) refreshState()
+                        refreshState()
                         updateVisibilityAndSensors()
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         screenOn = true
                         showingLockOnSharedEngine = false
-                        if (showing) refreshState()
+                        refreshState()
                         updateVisibilityAndSensors()
                     }
                 }
@@ -116,28 +131,25 @@ class AetherWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            stopPlayback()
             currentHolder = holder
             screenOn = powerManager?.isInteractive != false
             showingLockOnSharedEngine = keyguardManager?.isKeyguardLocked == true
-            if (showing) refreshState()
+            refreshState()
             updateVisibilityAndSensors()
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             currentHolder = holder
-            if (showing && renderThread == null && directPlayer == null) {
-                refreshState()
-                updateVisibilityAndSensors()
-            }
             renderThread?.updateSize(width, height)
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             currentHolder = null
             updateVisibilityAndSensors()
-            stopPlayback()
+            stopDirectVideo()
+            // The render thread keeps its compiled scenes for the next surface.
+            detachRenderer()
             super.onSurfaceDestroyed(holder)
         }
 
@@ -149,6 +161,14 @@ class AetherWallpaperService : WallpaperService() {
                 refreshState()
             }
             updateVisibilityAndSensors()
+        }
+
+        // A tap on an empty spot of the home screen arrives here even when touch events are off.
+        override fun onCommand(
+            action: String?, x: Int, y: Int, z: Int, extras: Bundle?, resultRequested: Boolean
+        ): Bundle? {
+            renderThread?.noteInteraction()
+            return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
         override fun onOffsetsChanged(
@@ -192,10 +212,20 @@ class AetherWallpaperService : WallpaperService() {
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
         override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
-            // Hidden Home and Lock engines reload the latest state on their next reveal.
-            if (!showing) return
-            refreshState()
-            updateVisibilityAndSensors()
+            settingsChanged = true
+            // One change of settings reports several keys. Read them together. A hidden wallpaper draws its
+            // new look right away, so that it is there when the app closes.
+            handler.removeCallbacks(applySettings)
+            handler.postDelayed(applySettings, if (showing) 0L else 250L)
+        }
+
+        /** Reading the settings takes a few milliseconds, just when an app closes. So it is done only when they changed. */
+        private fun readSettings() {
+            if (!settingsChanged) return
+            settingsChanged = false
+            currentPrefs = repository.loadPreferences()
+            homeConfig = repository.getHomeWallpaper()
+            lockConfig = repository.getLockWallpaper()
         }
 
         private fun resolveTargetConfig(): WallpaperConfig {
@@ -203,14 +233,10 @@ class AetherWallpaperService : WallpaperService() {
                 val flags = runCatching { wallpaperFlags }.getOrDefault(0)
                 val isLock = (flags and WallpaperManager.FLAG_LOCK) != 0
                 val isSystem = (flags and WallpaperManager.FLAG_SYSTEM) != 0
-                if (isLock && !isSystem) return repository.getLockWallpaper()
-                if (isSystem && !isLock) return repository.getHomeWallpaper()
+                if (isLock && !isSystem) return lockConfig
+                if (isSystem && !isLock) return homeConfig
             }
-            return if (showingLockOnSharedEngine) {
-                repository.getLockWallpaper()
-            } else {
-                repository.getHomeWallpaper()
-            }
+            return if (showingLockOnSharedEngine) lockConfig else homeConfig
         }
 
         private fun canUseDirectVideo(config: WallpaperConfig, prefs: AppPreferences): Boolean {
@@ -227,34 +253,49 @@ class AetherWallpaperService : WallpaperService() {
 
         private fun ensureEngineForCurrentConfig(holder: SurfaceHolder) {
             if (canUseDirectVideo(currentConfig, currentPrefs)) {
-                stopThread()
+                val old = renderThread
+                stopRenderer()
+                // The player cannot use the window before EGL has let go of it.
+                if (old != null) runCatching { old.join(900L) }
                 startOrUpdateDirectVideo(holder)
                 return
             }
             stopDirectVideo()
-            val existing = renderThread
-            if (existing != null) {
-                existing.updateConfig(currentConfig)
-                existing.updateTargetFps(currentPrefs.frameRateMode.targetFps)
-                existing.updateShaderScale(currentPrefs.shaderQuality.scale)
-                return
+            val fps = currentPrefs.frameRateMode.targetFps
+            val scale = currentPrefs.shaderQuality.scale
+            var thread = renderThread
+            if (thread == null || !thread.usable) {
+                thread = EglRenderThread(
+                    "AetherWallpaperGL", shaderCacheDir(this@AetherWallpaperService), currentConfig, fps, scale
+                )
+                thread.setVisible(showing)
+                thread.setPausedForPowerSave(shouldPauseForPowerSave())
+                rendererAttached = false
+                renderThread = thread
+                applyCurrentThermalCap()
+                thread.start()
+            } else {
+                thread.updateConfig(currentConfig)
+                thread.updateTargetFps(fps)
+                thread.updateShaderScale(scale)
             }
-            val w = holder.surfaceFrame.width().coerceAtLeast(1)
-            val h = holder.surfaceFrame.height().coerceAtLeast(1)
-            val thread = EglRenderThread(
-                windowSurface = holder.surface,
-                initialWidth = w,
-                initialHeight = h,
-                initialConfig = currentConfig,
-                initialFps = currentPrefs.frameRateMode.targetFps,
-                initialShaderScale = currentPrefs.shaderQuality.scale,
-                nameTag = "AetherWallpaperGL"
-            )
-            thread.setVisible(showing)
-            thread.setPausedForPowerSave(shouldPauseForPowerSave())
-            renderThread = thread
-            applyCurrentThermalCap()
-            thread.start()
+            if (!rendererAttached) {
+                rendererAttached = true
+                val frame = holder.surfaceFrame
+                thread.attach(holder.surface, frame.width(), frame.height())
+            }
+        }
+
+        private fun detachRenderer() {
+            if (!rendererAttached) return
+            rendererAttached = false
+            renderThread?.detach()
+        }
+
+        private fun stopRenderer() {
+            detachRenderer()
+            renderThread?.release()
+            renderThread = null
         }
 
         private fun startOrUpdateDirectVideo(holder: SurfaceHolder) {
@@ -279,10 +320,8 @@ class AetherWallpaperService : WallpaperService() {
                         Log.w(TAG, "Direct video MediaPlayer error what=$what extra=$extra")
                         directVideoFailedPath = path
                         stopDirectVideo()
-                        if (showing) {
-                            refreshState()
-                            updateVisibilityAndSensors()
-                        }
+                        refreshState()
+                        updateVisibilityAndSensors()
                     }
                     true
                 }
@@ -332,16 +371,11 @@ class AetherWallpaperService : WallpaperService() {
             runCatching { player?.release() }
         }
 
-        private fun stopPlayback() {
-            stopDirectVideo()
-            stopThread()
-        }
-
         private fun refreshState() {
-            currentPrefs = repository.loadPreferences()
+            readSettings()
             currentConfig = resolveTargetConfig()
             val holder = currentHolder
-            if (holder != null && showing) ensureEngineForCurrentConfig(holder)
+            if (holder?.surface?.isValid == true) ensureEngineForCurrentConfig(holder)
         }
 
         private fun shouldPauseForPowerSave(): Boolean =
@@ -421,13 +455,6 @@ class AetherWallpaperService : WallpaperService() {
             renderThread?.setTiltOffset(0f, 0f)
         }
 
-        private fun stopThread() {
-            val thread = renderThread ?: return
-            renderThread = null
-            thread.requestStop()
-            runCatching { thread.join(900L) }
-        }
-
         override fun onDestroy() {
             unregisterTiltSensor()
             val listener = thermalListener
@@ -440,7 +467,9 @@ class AetherWallpaperService : WallpaperService() {
                 receiverRegistered = false
             }
             repository.prefs.unregisterOnSharedPreferenceChangeListener(this)
-            stopPlayback()
+            handler.removeCallbacks(applySettings)
+            stopDirectVideo()
+            stopRenderer()
             super.onDestroy()
         }
     }
